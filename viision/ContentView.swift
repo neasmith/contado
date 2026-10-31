@@ -14,6 +14,8 @@ struct ContentView: View {
     @State private var selectedID: String?                       // выбранная поездка или nil
     @State private var focusedSegment: Int?                      // кусок, выбранный в хронологии
     @State private var panelHeight: PresentationDetent = .medium
+    @State private var areas = AreaStore()
+    @State private var mode: MapMode = .activities
 
     private let panelSmall: PresentationDetent = .height(110)
 
@@ -23,6 +25,12 @@ struct ContentView: View {
                 ForEach(track.mapPieces) { piece in
                     MapPolyline(coordinates: piece.coordinates)
                         .stroke(color(of: piece, in: track), style: piece.kind.lineStyle(width: width(for: track)))
+                }
+            }
+            if mode == .streets {
+                ForEach(areas.borders) { border in
+                    MapPolyline(coordinates: border.coordinates)
+                        .stroke(.red.opacity(border.level == 10 ? 0.4 : 0.7), lineWidth: border.lineWidth)
                 }
             }
             // Кусок, выбранный в хронологии: белая подложка и линия толще.
@@ -41,14 +49,37 @@ struct ContentView: View {
             }
         }
         .mapStyle(.standard(emphasis: .muted, pointsOfInterest: .excludingAll))
+        .safeAreaInset(edge: .top) {
+            Picker("Mode", selection: $mode) {
+                ForEach(MapMode.allCases) { item in
+                    Text(item.title).tag(item)
+                }
+            }
+            .pickerStyle(.segmented)
+            .frame(maxWidth: 280)
+            .padding(.top, 8)
+        }
+        .onChange(of: mode) {
+            // При смене режима снимаем выбор поездки.
+            selectedID = nil
+            focusedSegment = nil
+        }
         .sheet(isPresented: .constant(true)) {
-            ActivitiesPanel(selectedID: selectedID, focusedSegment: focusedSegment,
-                            onSelect: select, onBack: deselect, onFocus: focus)
-                .environment(store)
-                .presentationDetents([panelSmall, .medium, .large], selection: $panelHeight)
-                .presentationBackgroundInteraction(.enabled(upThrough: .medium))
-                .presentationDragIndicator(.visible)
-                .interactiveDismissDisabled()
+            Group {
+                switch mode {
+                case .activities:
+                    ActivitiesPanel(selectedID: selectedID, focusedSegment: focusedSegment,
+                                    onSelect: select, onBack: deselect, onFocus: focus)
+                case .streets:
+                    AreasPanel(onSelect: showRegion)
+                }
+            }
+            .environment(store)
+            .environment(areas)
+            .presentationDetents([panelSmall, .medium, .large], selection: $panelHeight)
+            .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+            .presentationDragIndicator(.visible)
+            .interactiveDismissDisabled()
         }
         .task { await store.load() }
         // Загрузка или импорт закончились — показываем все поездки разом.
@@ -114,6 +145,10 @@ struct ContentView: View {
         if panelHeight == .large { panelHeight = .medium }      // чтобы карта была видна
         withAnimation { camera = .rect(abovePanel(track.mapRect(of: track.analysis.segments[index]))) }
     }
+    
+    private func showRegion(_ region: Region) {
+        withAnimation { camera = .rect(region.mapRect) }
+    }
 
     /// Панель закрывает низ карты. Добавляем к рамке пустое место снизу,
     /// чтобы нужный кусок оказался в верхней, видимой половине.
@@ -139,4 +174,18 @@ private struct StopDot: View {
 
 #Preview {
     ContentView()
+}
+
+/// Режимы карты. Heatmap добавим на шаге 6.
+enum MapMode: CaseIterable, Identifiable {
+    case activities, streets
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .activities: return "Activities"
+        case .streets: return "Streets"
+        }
+    }
 }

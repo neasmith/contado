@@ -8,7 +8,7 @@
 import Foundation
 
 /// Одна точка GPS из файла: где и когда.
-nonisolated struct TrackPoint: Sendable {
+nonisolated struct TrackPoint: Sendable, LatLon {
     let latitude: Double
     let longitude: Double
     let elevation: Double?   // высота в метрах, бывает не у всех файлов
