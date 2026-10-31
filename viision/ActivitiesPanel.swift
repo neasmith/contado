@@ -1,0 +1,96 @@
+//
+//  ActivitiesPanel.swift
+//  viision
+//
+//  Панель снизу: заголовок с кнопкой «+», ошибки импорта и список активностей.
+//
+
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct ActivitiesPanel: View {
+    @Environment(TrackStore.self) private var store
+    @State private var showImporter = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Activities")
+                    .font(.title2.bold())
+                Spacer()
+                if store.isBusy { ProgressView() }
+                Button {
+                    showImporter = true
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.title3.weight(.semibold))
+                        .frame(width: 32, height: 32)
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.circle)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 20)
+            .padding(.bottom, 8)
+
+            List {
+                ForEach(store.problems, id: \.self) { problem in
+                    Label(problem, systemImage: "exclamationmark.triangle")
+                        .font(.footnote)
+                        .foregroundStyle(.orange)
+                }
+                ForEach(store.tracks) { track in
+                    TrackRow(track: track)
+                }
+                .onDelete { rows in
+                    let doomed = rows.map { store.tracks[$0] }   // сначала запоминаем, потом удаляем
+                    doomed.forEach { store.delete($0) }
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .overlay {
+                if store.tracks.isEmpty && !store.isBusy {
+                    ContentUnavailableView(
+                        "No activities yet",
+                        systemImage: "map",
+                        description: Text("Tap + and pick GPX files from Komoot or Strava.")
+                    )
+                }
+            }
+        }
+        // У GPX нет системного типа файла, поэтому разрешаем выбрать любой,
+        // а расширение и содержимое проверяет TrackFiles.
+        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
+            switch result {
+            case .success(let urls):
+                Task { await store.importFiles(urls) }
+            case .failure(let error):
+                store.problems = [error.localizedDescription]
+            }
+        }
+    }
+}
+
+/// Одна строка списка.
+struct TrackRow: View {
+    let track: Track
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(track.name)
+                .font(.headline)
+                .lineLimit(1)
+            Text("\(track.startDate.formatted(date: .abbreviated, time: .shortened)) · \(track.activityType ?? "unknown")")
+            Text("\(String(format: "%.1f km", track.distance / 1000)) · \(duration) · \(track.points.count) points")
+        }
+        .font(.subheadline)
+        .foregroundStyle(.secondary)
+        .padding(.vertical, 4)
+    }
+
+    /// Время от первой до последней точки, вместе с остановками.
+    private var duration: String {
+        Duration.seconds(track.duration).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated))
+    }
+}
