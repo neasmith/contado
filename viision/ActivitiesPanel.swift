@@ -12,6 +12,11 @@ struct ActivitiesPanel: View {
     @Environment(TrackStore.self) private var store
     @State private var showImporter = false
 
+    /// Какая поездка выбрана — её строку подсвечиваем.
+    let selectedID: String?
+    /// Что делать при нажатии на строку — решает главный экран.
+    let onSelect: (Track) -> Void
+
     var body: some View {
         VStack(spacing: 0) {
             HStack {
@@ -40,7 +45,13 @@ struct ActivitiesPanel: View {
                         .foregroundStyle(.orange)
                 }
                 ForEach(store.tracks) { track in
-                    TrackRow(track: track)
+                    Button {
+                        onSelect(track)
+                    } label: {
+                        TrackRow(track: track)
+                    }
+                    .buttonStyle(.plain)
+                    .listRowBackground(track.id == selectedID ? Color.orange.opacity(0.18) : Color.clear)
                 }
                 .onDelete { rows in
                     let doomed = rows.map { store.tracks[$0] }   // сначала запоминаем, потом удаляем
@@ -80,6 +91,7 @@ struct TrackRow: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(track.name)
                 .font(.headline)
+                .foregroundStyle(.primary)
                 .lineLimit(1)
             Text("\(track.startDate.formatted(date: .abbreviated, time: .shortened)) · \(track.activityType ?? "unknown")")
             Text("\(String(format: "%.1f km", track.distance / 1000)) · \(duration) · \(track.points.count) points")
@@ -87,6 +99,8 @@ struct TrackRow: View {
         .font(.subheadline)
         .foregroundStyle(.secondary)
         .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())   // нажимается вся строка, а не только текст
     }
 
     /// Время от первой до последней точки, вместе с остановками.

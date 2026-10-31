@@ -35,6 +35,7 @@ nonisolated struct Track: Sendable, Identifiable {
     let activityType: String?   // <type>: racebike, hike…
     let points: [TrackPoint]    // не пустой: пустые файлы отсекает чтение
     let distance: Double        // метры: сумма расстояний между соседними точками
+    let mapPoints: [TrackPoint] // упрощённая линия для карты
 
     init(fileURL: URL, name: String, activityType: String?, points: [TrackPoint]) {
         self.id = fileURL.lastPathComponent
@@ -48,6 +49,7 @@ nonisolated struct Track: Sendable, Identifiable {
             total += points[i - 1].distance(to: points[i])
         }
         self.distance = total
+        self.mapPoints = LineSimplifier.simplify(points, tolerance: 5)
     }
 
     var startDate: Date { points.first?.time ?? .distantPast }
