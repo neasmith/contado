@@ -15,6 +15,12 @@ extension MapPiece {
     }
 }
 
+extension StopPoint {
+    var coordinate: CLLocationCoordinate2D {
+        CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+    }
+}
+
 extension Track {
     /// Прямоугольник, в который помещается весь трек, с запасом по краям.
     var mapRect: MKMapRect {

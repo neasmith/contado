@@ -36,7 +36,8 @@ nonisolated struct Track: Sendable, Identifiable {
     let points: [TrackPoint]    // не пустой: пустые файлы отсекает чтение
     let distance: Double        // метры: сумма расстояний между соседними точками
     let analysis: TrackAnalysis // на какие куски делится трек
-    let mapPieces: [MapPiece]   // те же куски, упрощённые для карты
+    let mapPieces: [MapPiece]   // куски движения и дыры, упрощённые для карты
+    let stops: [StopPoint]      // остановки: рисуем точками, а не линиями
 
     init(fileURL: URL, name: String, activityType: String?, points: [TrackPoint]) {
         self.id = fileURL.lastPathComponent
@@ -55,15 +56,25 @@ nonisolated struct Track: Sendable, Identifiable {
         let analysis = TrackAnalyzer.analyze(points: points, activityType: activityType)
         self.analysis = analysis
 
-        // Каждый кусок упрощаем отдельно. Остановку рисуем цветом основного вида:
-        // там только пара метров дрожания GPS.
-        let mainKind: SegmentKind = analysis.mode == .bike ? .bike : .walk
-        self.mapPieces = analysis.segments.enumerated().map { index, segment in
-            let slice = Array(points[segment.startIndex...segment.endIndex])
-            return MapPiece(id: index,
-                            kind: segment.kind == .stop ? mainKind : segment.kind,
-                            points: LineSimplifier.simplify(slice, tolerance: 5))
+        var pieces: [MapPiece] = []
+        var stops: [StopPoint] = []
+        for (index, segment) in analysis.segments.enumerated() {
+            let slice = points[segment.startIndex...segment.endIndex]
+            if segment.kind == .stop {
+                // Остановка — одна точка в середине места, где стоял.
+                let latitude = slice.reduce(0) { $0 + $1.latitude } / Double(slice.count)
+                let longitude = slice.reduce(0) { $0 + $1.longitude } / Double(slice.count)
+                stops.append(StopPoint(id: index, latitude: latitude, longitude: longitude,
+                                       start: points[segment.startIndex].time,
+                                       end: points[segment.endIndex].time))
+            } else {
+                // Каждый кусок упрощаем отдельно, чтобы границы кусков не сдвинулись.
+                pieces.append(MapPiece(id: index, kind: segment.kind,
+                                       points: LineSimplifier.simplify(Array(slice), tolerance: 5)))
+            }
         }
+        self.mapPieces = pieces
+        self.stops = stops
     }
 
     var startDate: Date { points.first?.time ?? .distantPast }
@@ -82,4 +93,15 @@ nonisolated struct MapPiece: Sendable, Identifiable {
     let id: Int
     let kind: SegmentKind
     let points: [TrackPoint]
+}
+
+/// Остановка: где и сколько стоял.
+nonisolated struct StopPoint: Sendable, Identifiable {
+    let id: Int
+    let latitude: Double
+    let longitude: Double
+    let start: Date
+    let end: Date
+
+    var duration: TimeInterval { end.timeIntervalSince(start) }
 }

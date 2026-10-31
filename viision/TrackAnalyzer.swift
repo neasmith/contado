@@ -57,6 +57,8 @@ nonisolated enum Thresholds {
     static let stopMaxSpeed = 1.0                   // км/ч: внутри остановки почти не двигаемся
     static let pauseMaxSpeed = 1.5                  // км/ч: дыра медленнее этого — значит, стоял
     static let transitMinDistance = 300.0           // м: прыжок короче — точно не метро
+    static let smallJump = 100.0                    // м: после дыры сдвинулся меньше — значит, стоял
+    static let stayJump = 500.0                     // м: после долгой стоянки GPS может «прыгнуть» на пару сотен метров
 
     static func speedRules(for mode: ActivityMode) -> SpeedRules {
         switch mode {
@@ -69,7 +71,7 @@ nonisolated enum Thresholds {
     /// Куски движения короче этого вливаем в соседей.
     static func minDuration(of kind: SegmentKind) -> TimeInterval? {
         switch kind {
-        case .walk: 90
+        case .walk: 60
         case .bike: 45
         case .vehicle: 90
         default: nil
@@ -109,12 +111,15 @@ nonisolated enum TrackAnalyzer {
             let meters = cum[k + 1] - cum[k]
             if seconds > Thresholds.gap {                         // дыра в записи
                 let kmh = meters / seconds * 3.6
-                if kmh < Thresholds.pauseMaxSpeed {               // стоял
+                // Стоял: сдвинулся совсем чуть-чуть, либо медленно и недалеко.
+                let stood = meters < Thresholds.smallJump
+                    || (kmh < Thresholds.pauseMaxSpeed && meters < Thresholds.stayJump)
+                if stood {
                     if seconds >= Thresholds.stopMinDuration { kinds[k] = .stop } else { isPause[k] = true }
                 } else if meters >= Thresholds.transitMinDistance && kmh >= rules.transitFrom {
                     kinds[k] = .transit
                 } else {
-                    kinds[k] = .gap
+                    kinds[k] = .gap                               // пропал GPS, а ты двигался
                 }
                 continue
             }
