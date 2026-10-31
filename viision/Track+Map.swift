@@ -2,7 +2,7 @@
 //  Track+Map.swift
 //  viision
 //
-//  Всё, что нужно карте: координаты кусков, рамка для камеры, цвета и стиль линий.
+//  Всё, что нужно карте: координаты, рамки для камеры, цвета и стиль линий.
 //
 
 import SwiftUI
@@ -22,16 +22,22 @@ extension StopPoint {
 }
 
 extension Track {
-    /// Прямоугольник, в который помещается весь трек, с запасом по краям.
-    var mapRect: MKMapRect {
+    /// Рамка всей поездки.
+    var mapRect: MKMapRect { Self.rect(around: points[...]) }
+
+    /// Рамка одного куска.
+    func mapRect(of segment: Segment) -> MKMapRect {
+        Self.rect(around: points[segment.startIndex...segment.endIndex])
+    }
+
+    /// Прямоугольник вокруг точек, с запасом по краям.
+    private static func rect(around points: ArraySlice<TrackPoint>) -> MKMapRect {
         var rect = MKMapRect.null
-        for piece in mapPieces {
-            for point in piece.points {
-                let p = MKMapPoint(CLLocationCoordinate2D(latitude: point.latitude, longitude: point.longitude))
-                rect = rect.union(MKMapRect(x: p.x, y: p.y, width: 0, height: 0))
-            }
+        for point in points {
+            let p = MKMapPoint(CLLocationCoordinate2D(latitude: point.latitude, longitude: point.longitude))
+            rect = rect.union(MKMapRect(x: p.x, y: p.y, width: 0, height: 0))
         }
-        let padding = max(rect.width, rect.height) * 0.15 + 2000   // +2000 ≈ 300 м, чтобы короткий трек не был «в упор»
+        let padding = max(rect.width, rect.height) * 0.15 + 2000   // +2000 ≈ 300 м, чтобы короткий кусок не был «в упор»
         return rect.insetBy(dx: -padding, dy: -padding)
     }
 }

@@ -2,7 +2,7 @@
 //  ActivitiesPanel.swift
 //  viision
 //
-//  Панель снизу: заголовок с кнопкой «+», ошибки импорта и список активностей.
+//  Панель снизу: список активностей, а если поездка выбрана — её подробности.
 //
 
 import SwiftUI
@@ -12,12 +12,33 @@ struct ActivitiesPanel: View {
     @Environment(TrackStore.self) private var store
     @State private var showImporter = false
 
-    /// Какая поездка выбрана — её строку подсвечиваем.
     let selectedID: String?
-    /// Что делать при нажатии на строку — решает главный экран.
-    let onSelect: (Track) -> Void
+    let focusedSegment: Int?
+    let onSelect: (Track) -> Void     // нажали на поездку в списке
+    let onBack: () -> Void            // «назад» из подробностей
+    let onFocus: (Int) -> Void        // нажали на кусок в хронологии
 
     var body: some View {
+        Group {
+            if let track = store.tracks.first(where: { $0.id == selectedID }) {
+                TrackDetails(track: track, focusedSegment: focusedSegment, onBack: onBack, onFocus: onFocus)
+            } else {
+                activityList
+            }
+        }
+        // У GPX нет системного типа файла, поэтому разрешаем выбрать любой,
+        // а расширение и содержимое проверяет TrackFiles.
+        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
+            switch result {
+            case .success(let urls):
+                Task { await store.importFiles(urls) }
+            case .failure(let error):
+                store.problems = [error.localizedDescription]
+            }
+        }
+    }
+
+    private var activityList: some View {
         VStack(spacing: 0) {
             HStack {
                 Text("Activities")
@@ -51,7 +72,6 @@ struct ActivitiesPanel: View {
                         TrackRow(track: track)
                     }
                     .buttonStyle(.plain)
-                    .listRowBackground(track.id == selectedID ? Color.orange.opacity(0.18) : Color.clear)
                 }
                 .onDelete { rows in
                     let doomed = rows.map { store.tracks[$0] }   // сначала запоминаем, потом удаляем
@@ -68,16 +88,6 @@ struct ActivitiesPanel: View {
                         description: Text("Tap + and pick GPX files from Komoot or Strava.")
                     )
                 }
-            }
-        }
-        // У GPX нет системного типа файла, поэтому разрешаем выбрать любой,
-        // а расширение и содержимое проверяет TrackFiles.
-        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
-            switch result {
-            case .success(let urls):
-                Task { await store.importFiles(urls) }
-            case .failure(let error):
-                store.problems = [error.localizedDescription]
             }
         }
     }
