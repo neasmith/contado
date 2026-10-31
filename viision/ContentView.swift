@@ -51,13 +51,17 @@ struct ContentView: View {
                 .interactiveDismissDisabled()
         }
         .task { await store.load() }
-        // Треков стало больше или меньше: снимаем выбор, если поездки больше нет, и показываем всё.
+        // Загрузка или импорт закончились — показываем все поездки разом.
+        .onChange(of: store.isBusy) {
+            if !store.isBusy { withAnimation { camera = .automatic } }
+        }
+        // Поездку удалили: снимаем выбор, если удалили выбранную, и показываем всё.
         .onChange(of: store.tracks.count) {
             if let id = selectedID, !store.tracks.contains(where: { $0.id == id }) {
                 selectedID = nil
                 focusedSegment = nil
             }
-            withAnimation { camera = .automatic }
+            if !store.isBusy { withAnimation { camera = .automatic } }
         }
     }
 

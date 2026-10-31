@@ -48,15 +48,17 @@ extension SegmentKind {
         case .bike: .blue
         case .walk: .orange
         case .vehicle, .transit: .purple
-        case .stop, .gap: .gray
+        case .stop: .gray
+        case .gap: .gray.opacity(0.6)
         }
     }
 
-    /// Пунктир там, где GPS не было и линия просто соединяет два конца.
+    /// Там, где GPS не было и линия просто соединяет два конца, — тонкая линия без пунктира:
+    /// издалека она почти исчезает и не превращается в «бусины».
     func lineStyle(width: CGFloat) -> StrokeStyle {
         switch self {
         case .transit, .gap:
-            StrokeStyle(lineWidth: width * 0.7, lineCap: .round, dash: [1, width * 2])
+            StrokeStyle(lineWidth: max(1.5, width * 0.4), lineCap: .butt, lineJoin: .round)
         default:
             StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round)
         }

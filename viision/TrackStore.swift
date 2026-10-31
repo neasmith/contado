@@ -18,20 +18,11 @@ nonisolated enum TrackFiles {
         URL.documentsDirectory.appending(path: "Tracks", directoryHint: .isDirectory)
     }
 
-    /// При запуске: читаем всё, что уже лежит в папке.
-    static func loadAll() -> (tracks: [Track], problems: [String]) {
+    /// Все GPX в нашей папке.
+    static func gpxFiles() -> [URL] {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        var tracks: [Track] = []
-        var problems: [String] = []
-        for file in files where file.pathExtension.lowercased() == "gpx" {
-            do {
-                tracks.append(try GPXReader.read(file))
-            } catch {
-                problems.append("\(file.lastPathComponent): \(error.localizedDescription)")
-            }
-        }
-        return (tracks, problems)
+        return files.filter { $0.pathExtension.lowercased() == "gpx" }
     }
 
     /// Импорт: копируем файл к себе, читаем, отсекаем копии уже загруженных.
@@ -96,13 +87,35 @@ final class TrackStore {
     private(set) var isBusy = false
     var problems: [String] = []   // что не получилось в последний раз
 
+    /// При запуске: читаем все файлы параллельно и показываем поездки по мере готовности.
     func load() async {
         isBusy = true
-        // Task.detached — «сделай в фоне», await — «дождись ответа, экран пусть живёт дальше».
-        let result = await Task.detached { TrackFiles.loadAll() }.value
-        tracks = result.tracks.sorted { $0.startDate > $1.startDate }   // новые сверху
-        problems = result.problems
+        tracks = []
+        problems = []
+        let started = Date()
+
+        await withTaskGroup(of: (String, Result<Track, any Error>).self) { group in
+            // Каждый файл — отдельная задача. Задачи выполняются одновременно на разных ядрах.
+            for file in TrackFiles.gpxFiles() {
+                group.addTask {
+                    (file.lastPathComponent, Result { try GPXReader.read(file) })
+                }
+            }
+            // Забираем результаты в том порядке, в каком задачи заканчиваются.
+            for await (fileName, result) in group {
+                switch result {
+                case .success(let track):
+                    tracks.append(track)                 // поездка сразу появляется на карте
+                case .failure(let error):
+                    problems.append("\(fileName): \(error.localizedDescription)")
+                }
+            }
+        }
+
+        tracks.sort { $0.startDate > $1.startDate }      // новые сверху
         isBusy = false
+        // Видно в консоли Xcode, когда приложение запущено из Xcode.
+        print("Loaded \(tracks.count) tracks in \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
     }
 
     func importFiles(_ urls: [URL]) async {
