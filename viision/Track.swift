@@ -35,7 +35,8 @@ nonisolated struct Track: Sendable, Identifiable {
     let activityType: String?   // <type>: racebike, hike…
     let points: [TrackPoint]    // не пустой: пустые файлы отсекает чтение
     let distance: Double        // метры: сумма расстояний между соседними точками
-    let mapPoints: [TrackPoint] // упрощённая линия для карты
+    let analysis: TrackAnalysis // на какие куски делится трек
+    let mapPieces: [MapPiece]   // те же куски, упрощённые для карты
 
     init(fileURL: URL, name: String, activityType: String?, points: [TrackPoint]) {
         self.id = fileURL.lastPathComponent
@@ -49,7 +50,20 @@ nonisolated struct Track: Sendable, Identifiable {
             total += points[i - 1].distance(to: points[i])
         }
         self.distance = total
-        self.mapPoints = LineSimplifier.simplify(points, tolerance: 5)
+
+        // Делим на куски один раз, при загрузке (это и так происходит в фоне).
+        let analysis = TrackAnalyzer.analyze(points: points, activityType: activityType)
+        self.analysis = analysis
+
+        // Каждый кусок упрощаем отдельно. Остановку рисуем цветом основного вида:
+        // там только пара метров дрожания GPS.
+        let mainKind: SegmentKind = analysis.mode == .bike ? .bike : .walk
+        self.mapPieces = analysis.segments.enumerated().map { index, segment in
+            let slice = Array(points[segment.startIndex...segment.endIndex])
+            return MapPiece(id: index,
+                            kind: segment.kind == .stop ? mainKind : segment.kind,
+                            points: LineSimplifier.simplify(slice, tolerance: 5))
+        }
     }
 
     var startDate: Date { points.first?.time ?? .distantPast }
@@ -61,4 +75,11 @@ nonisolated struct Track: Sendable, Identifiable {
     var duplicateKey: String {
         "\(Int(startDate.timeIntervalSince1970))-\(points.count)"
     }
+}
+
+/// Кусок линии для карты: вид и упрощённые точки.
+nonisolated struct MapPiece: Sendable, Identifiable {
+    let id: Int
+    let kind: SegmentKind
+    let points: [TrackPoint]
 }

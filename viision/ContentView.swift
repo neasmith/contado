@@ -19,9 +19,10 @@ struct ContentView: View {
     var body: some View {
         Map(position: $camera) {
             ForEach(drawOrder) { track in
-                MapPolyline(coordinates: track.mapCoordinates)
-                    .stroke(color(for: track),
-                            style: StrokeStyle(lineWidth: width(for: track), lineCap: .round, lineJoin: .round))
+                ForEach(track.mapPieces) { piece in
+                    MapPolyline(coordinates: piece.coordinates)
+                        .stroke(color(of: piece, in: track), style: piece.kind.lineStyle(width: width(for: track)))
+                }
             }
         }
         .mapStyle(.standard(emphasis: .muted, pointsOfInterest: .excludingAll))
@@ -48,10 +49,9 @@ struct ContentView: View {
         store.tracks.filter { $0.id != selectedID } + store.tracks.filter { $0.id == selectedID }
     }
 
-    // Временные цвета: на шагах 4–6 их заменят «пешком/вело» и градиент частоты.
-    private func color(for track: Track) -> Color {
-        guard let selectedID else { return .orange }            // ничего не выбрано — все яркие
-        return track.id == selectedID ? .orange : .gray.opacity(0.5)
+    private func color(of piece: MapPiece, in track: Track) -> Color {
+        if let selectedID, track.id != selectedID { return .gray.opacity(0.4) }   // выбрана другая поездка
+        return piece.kind.color
     }
 
     private func width(for track: Track) -> CGFloat {
