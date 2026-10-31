@@ -69,7 +69,7 @@ struct ActivitiesPanel: View {
                     Button {
                         onSelect(track)
                     } label: {
-                        TrackRow(track: track)
+                        TrackRow(track: track, name: store.name(of: track))
                     }
                     .buttonStyle(.plain)
                 }
@@ -96,10 +96,11 @@ struct ActivitiesPanel: View {
 /// Одна строка списка.
 struct TrackRow: View {
     let track: Track
-
+    let name: String
+    
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(track.name)
+            Text(name)
                 .font(.headline)
                 .foregroundStyle(.primary)
                 .lineLimit(1)

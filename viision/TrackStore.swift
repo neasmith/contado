@@ -86,6 +86,9 @@ final class TrackStore {
     private(set) var tracks: [Track] = []
     private(set) var isBusy = false
     var problems: [String] = []   // что не получилось в последний раз
+    var names = NamesFile.load()        // названия поездок (TrackNames.swift)
+    var isNaming = false                // идёт ли сейчас подбор названий
+    var namingTried: Set<String> = []   // кого уже пробовали назвать в этот запуск
 
     /// При запуске: читаем все файлы параллельно и показываем поездки по мере готовности.
     func load() async {
@@ -116,6 +119,7 @@ final class TrackStore {
         isBusy = false
         // Видно в консоли Xcode, когда приложение запущено из Xcode.
         print("Loaded \(tracks.count) tracks in \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
+        await nameMissingTracks()
     }
 
     func importFiles(_ urls: [URL]) async {
@@ -125,6 +129,7 @@ final class TrackStore {
         tracks = (tracks + result.tracks).sorted { $0.startDate > $1.startDate }
         problems = result.problems
         isBusy = false
+        await nameMissingTracks()
     }
 
     func delete(_ track: Track) {

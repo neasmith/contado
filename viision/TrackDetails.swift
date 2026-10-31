@@ -8,6 +8,10 @@
 import SwiftUI
 
 struct TrackDetails: View {
+    @Environment(TrackStore.self) private var store
+    @State private var isRenaming = false
+    @State private var draftName = ""
+
     let track: Track
     let focusedSegment: Int?          // кусок, выбранный в хронологии
     let onBack: () -> Void            // «назад к списку»
@@ -27,14 +31,34 @@ struct TrackDetails: View {
                 .buttonBorderShape(.circle)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(track.name)
+                    Text(store.name(of: track))
                         .font(.title3.bold())
-                        .lineLimit(1)
+                        .lineLimit(2)
                     Text(track.startDate.formatted(date: .abbreviated, time: .shortened))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
+
+                Button {
+                    draftName = store.names.custom[track.id] ?? ""
+                    isRenaming = true
+                } label: {
+                    Image(systemName: "pencil")
+                        .font(.title3.weight(.semibold))
+                        .frame(width: 32, height: 32)
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.circle)
+
+                // Отдаём оригинальный GPX: AirDrop, «Файлы», Komoot…
+                ShareLink(item: track.fileURL) {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.title3.weight(.semibold))
+                        .frame(width: 32, height: 32)
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.circle)
             }
             .padding(.horizontal, 20)
             .padding(.top, 20)
@@ -78,6 +102,13 @@ struct TrackDetails: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
+        }
+        .alert("Rename", isPresented: $isRenaming) {
+            TextField(store.name(of: track), text: $draftName)
+            Button("Save") { store.rename(track, to: draftName) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Leave empty to use the automatic name.")
         }
     }
 

@@ -49,7 +49,7 @@ extension SegmentKind {
         case .walk: .orange
         case .vehicle, .transit: .purple
         case .stop: .gray
-        case .gap: .gray.opacity(0.6)
+        case .gap: .gray.opacity(0.9)
         }
     }
 
