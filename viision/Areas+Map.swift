@@ -1,18 +1,20 @@
 import MapKit
 import SwiftUI
 
-extension BorderLine {
-    var coordinates: [CLLocationCoordinate2D] {
-        points.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
+/// Цвета частей области. Красного нет — он у контура выбранной области.
+enum AreaPalette {
+    static let colors: [Color] = [.yellow, .green, .cyan, .pink, .mint, .orange, .purple, .teal, .indigo, .brown]
+
+    static func color(_ index: Int) -> Color { colors[index % colors.count] }
+}
+
+extension AreaOutline {
+    func coordinates(_ ring: Int) -> [CLLocationCoordinate2D] {
+        rings[ring].map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
     }
 
-    /// Провинция толще, кварталы тоньше.
-    var lineWidth: CGFloat {
-        switch level {
-        case 6: return 3
-        case 8: return 1.5
-        default: return 1
-        }
+    var labelCoordinate: CLLocationCoordinate2D {
+        CLLocationCoordinate2D(latitude: label.latitude, longitude: label.longitude)
     }
 }
 
@@ -28,5 +30,41 @@ extension Region {
                              width: bottomRight.x - topLeft.x, height: bottomRight.y - topLeft.y)
         let pad = max(rect.width, rect.height) * 0.1
         return rect.insetBy(dx: -pad, dy: -pad)
+    }
+}
+
+/// Слой карты в режиме Streets: выбранная область (красный контур)
+/// и её части (цветная заливка, свои границы, подписи).
+struct AreasMapContent: MapContent {
+    let focus: Region
+    let children: [Region]
+    let outlines: [Int64: AreaOutline]
+
+    var body: some MapContent {
+        ForEach(Array(children.enumerated()), id: \.element.id) { index, child in
+            if let outline = outlines[child.id] {
+                ForEach(outline.rings.indices, id: \.self) { ring in
+                    MapPolygon(coordinates: outline.coordinates(ring))
+                        .foregroundStyle(AreaPalette.color(index).opacity(0.15))
+                        .stroke(AreaPalette.color(index), lineWidth: 1.5)
+                }
+                // 55 подписей коммун на всю провинцию налезут друг на друга — там их не ставим.
+                if children.count <= 15 {
+                    Annotation("", coordinate: outline.labelCoordinate, anchor: .center) {
+                        Text(child.name)
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(.thinMaterial, in: Capsule())
+                    }
+                }
+            }
+        }
+        if let outline = outlines[focus.id] {
+            ForEach(outline.rings.indices, id: \.self) { ring in
+                MapPolyline(coordinates: outline.coordinates(ring))
+                    .stroke(.red, lineWidth: 3)
+            }
+        }
     }
 }

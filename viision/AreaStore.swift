@@ -1,7 +1,8 @@
 import Foundation
 import Observation
 
-/// Границы (провинция → коммуны → кварталы) и сколько поездок прошло через каждую область.
+/// Границы (провинция → коммуны → кварталы), сколько поездок прошло через каждую область
+/// и какую область пользователь сейчас смотрит.
 @MainActor @Observable final class AreaStore {
     enum Status: Equatable {
         case loading, downloading, counting, ready
@@ -10,9 +11,15 @@ import Observation
 
     var status: Status = .loading
     var regions: [Region] = []
-    var borders: [BorderLine] = []
+    /// Упрощённые контуры и точки подписей для карты.
+    var outlines: [Int64: AreaOutline] = [:]
     /// Номер области → сколько поездок через неё прошло.
     var visits: [Int64: Int] = [:]
+    /// Область, которую выбрал пользователь. Запоминается между запусками.
+    var focusID: Int64? = {
+        let saved = UserDefaults.standard.integer(forKey: "areaFocusID")
+        return saved == 0 ? nil : Int64(saved)
+    }()
 
     @ObservationIgnored private var isLoading = false
     /// Для каких поездок уже посчитано — чтобы не считать заново при каждом открытии.
@@ -20,8 +27,34 @@ import Observation
 
     var province: Region? { regions.first { $0.level == 6 } }
 
+    /// Что сейчас на экране. Пока пользователь ничего не выбрал —
+    /// коммуна, где больше всего поездок: обычно это свой город.
+    var focus: Region? {
+        if let focusID, let chosen = regions.first(where: { $0.id == focusID }) {
+            return chosen
+        }
+        guard !visits.isEmpty || status == .ready else { return nil }
+        if let best = regions.filter({ $0.level == 8 }).max(by: { rides(in: $0) < rides(in: $1) }),
+           rides(in: best) > 0 {
+            return best
+        }
+        return province
+    }
+
+    func setFocus(_ region: Region) {
+        focusID = region.id
+        UserDefaults.standard.set(Int(region.id), forKey: "areaFocusID")
+    }
+
+    func parent(of region: Region) -> Region? {
+        guard let parentID = region.parentID else { return nil }
+        return regions.first { $0.id == parentID }
+    }
+
+    /// Части области по алфавиту. Этот порядок задаёт и цвета на карте.
     func children(of region: Region) -> [Region] {
         regions.filter { $0.parentID == region.id }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     func rides(in region: Region) -> Int { visits[region.id] ?? 0 }
@@ -36,7 +69,7 @@ import Observation
             do {
                 let start = Date()
                 let loaded = try await loadRegions()
-                borders = await Task.detached { BorderLine.lines(for: loaded) }.value
+                outlines = await Task.detached { AreaOutline.outlines(for: loaded) }.value
                 regions = loaded
                 print("Areas: \(loaded.count) regions in \(String(format: "%.1f", Date().timeIntervalSince(start))) s")
             } catch {

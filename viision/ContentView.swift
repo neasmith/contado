@@ -2,7 +2,7 @@
 //  ContentView.swift
 //  viision
 //
-//  Главный экран: карта с треками на весь экран и панель снизу.
+//  Главный экран: карта на весь экран, переключатель режимов сверху и панель снизу.
 //
 
 import SwiftUI
@@ -10,12 +10,12 @@ import MapKit
 
 struct ContentView: View {
     @State private var store = TrackStore()
+    @State private var areas = AreaStore()
+    @State private var mode: MapMode = .activities
     @State private var camera: MapCameraPosition = .automatic   // .automatic = «покажи всё нарисованное»
     @State private var selectedID: String?                       // выбранная поездка или nil
     @State private var focusedSegment: Int?                      // кусок, выбранный в хронологии
     @State private var panelHeight: PresentationDetent = .medium
-    @State private var areas = AreaStore()
-    @State private var mode: MapMode = .activities
 
     private let panelSmall: PresentationDetent = .height(110)
 
@@ -27,11 +27,9 @@ struct ContentView: View {
                         .stroke(color(of: piece, in: track), style: piece.kind.lineStyle(width: width(for: track)))
                 }
             }
-            if mode == .streets {
-                ForEach(areas.borders) { border in
-                    MapPolyline(coordinates: border.coordinates)
-                        .stroke(.red.opacity(border.level == 10 ? 0.4 : 0.7), lineWidth: border.lineWidth)
-                }
+            // Режим Streets: выбранная область и её части поверх треков.
+            if mode == .streets, let focus = areas.focus {
+                AreasMapContent(focus: focus, children: areas.children(of: focus), outlines: areas.outlines)
             }
             // Кусок, выбранный в хронологии: белая подложка и линия толще.
             ForEach(focusedPieces) { piece in
@@ -59,11 +57,6 @@ struct ContentView: View {
             .frame(maxWidth: 280)
             .padding(.top, 8)
         }
-        .onChange(of: mode) {
-            // При смене режима снимаем выбор поездки.
-            selectedID = nil
-            focusedSegment = nil
-        }
         .sheet(isPresented: .constant(true)) {
             Group {
                 switch mode {
@@ -71,7 +64,7 @@ struct ContentView: View {
                     ActivitiesPanel(selectedID: selectedID, focusedSegment: focusedSegment,
                                     onSelect: select, onBack: deselect, onFocus: focus)
                 case .streets:
-                    AreasPanel(onSelect: showRegion)
+                    AreasPanel()
                 }
             }
             .environment(store)
@@ -82,9 +75,19 @@ struct ContentView: View {
             .interactiveDismissDisabled()
         }
         .task { await store.load() }
-        // Загрузка или импорт закончились — показываем все поездки разом.
+        // Сменили режим: снимаем выбор поездки и ставим камеру под новый режим.
+        .onChange(of: mode) {
+            selectedID = nil
+            focusedSegment = nil
+            resetCamera()
+        }
+        // Выбрали другую область — камера летит к ней.
+        .onChange(of: areas.focus?.id) {
+            if mode == .streets { resetCamera() }
+        }
+        // Загрузка или импорт закончились — показываем всё.
         .onChange(of: store.isBusy) {
-            if !store.isBusy { withAnimation { camera = .automatic } }
+            if !store.isBusy { resetCamera() }
         }
         // Поездку удалили: снимаем выбор, если удалили выбранную, и показываем всё.
         .onChange(of: store.tracks.count) {
@@ -92,7 +95,7 @@ struct ContentView: View {
                 selectedID = nil
                 focusedSegment = nil
             }
-            if !store.isBusy { withAnimation { camera = .automatic } }
+            if !store.isBusy { resetCamera() }
         }
     }
 
@@ -110,12 +113,23 @@ struct ContentView: View {
     }
 
     private func color(of piece: MapPiece, in track: Track) -> Color {
+        if mode == .streets { return .gray.opacity(0.5) }                       // в Streets треки — фон
         if let selectedID, track.id != selectedID { return .gray.opacity(0.4) }   // выбрана другая поездка
         return piece.kind.color
     }
 
     private func width(for track: Track) -> CGFloat {
-        track.id == selectedID ? 5 : 3
+        if mode == .streets { return 2 }
+        return track.id == selectedID ? 5 : 3
+    }
+
+    /// В Activities — все поездки разом, в Streets — выбранная область.
+    private func resetCamera() {
+        if mode == .streets {
+            if let focus = areas.focus { showRegion(focus) }
+        } else {
+            withAnimation { camera = .automatic }
+        }
     }
 
     /// Нажали на поездку в списке.
@@ -145,9 +159,10 @@ struct ContentView: View {
         if panelHeight == .large { panelHeight = .medium }      // чтобы карта была видна
         withAnimation { camera = .rect(abovePanel(track.mapRect(of: track.analysis.segments[index]))) }
     }
-    
+
+    /// Подлёт к области (коммуне, кварталу, провинции).
     private func showRegion(_ region: Region) {
-        withAnimation { camera = .rect(region.mapRect) }
+        withAnimation { camera = .rect(abovePanel(region.mapRect)) }
     }
 
     /// Панель закрывает низ карты. Добавляем к рамке пустое место снизу,
@@ -172,10 +187,6 @@ private struct StopDot: View {
     }
 }
 
-#Preview {
-    ContentView()
-}
-
 /// Режимы карты. Heatmap добавим на шаге 6.
 enum MapMode: CaseIterable, Identifiable {
     case activities, streets
@@ -188,4 +199,8 @@ enum MapMode: CaseIterable, Identifiable {
         case .streets: return "Streets"
         }
     }
+}
+
+#Preview {
+    ContentView()
 }

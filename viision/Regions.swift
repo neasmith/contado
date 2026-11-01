@@ -252,22 +252,22 @@ nonisolated enum RegionVisits {
     }
 }
 
-// MARK: - Линии границ для карты
+// MARK: - Контуры для карты
 
-nonisolated struct BorderLine: Sendable, Identifiable {
-    let id: String
-    let level: Int
-    let points: [GeoPoint]
+/// Упрощённые контуры области (15 м, все точки карта не потянет) и точка для подписи.
+nonisolated struct AreaOutline: Sendable {
+    let id: Int64
+    let rings: [[GeoPoint]]
+    let label: GeoPoint
 
-    /// Упрощаем до 15 м: все точки границ карта нарисовать не потянет.
-    static func lines(for regions: [Region]) -> [BorderLine] {
-        var lines: [BorderLine] = []
+    static func outlines(for regions: [Region]) -> [Int64: AreaOutline] {
+        var result: [Int64: AreaOutline] = [:]
         for region in regions {
-            for (index, ring) in region.rings.enumerated() {
-                lines.append(BorderLine(id: "\(region.id)-\(index)", level: region.level,
-                                        points: LineSimplifier.simplify(ring, tolerance: 15)))
-            }
+            result[region.id] = AreaOutline(
+                id: region.id,
+                rings: region.rings.map { LineSimplifier.simplify($0, tolerance: 15) },
+                label: RegionBuilder.interiorPoint(of: region.rings))
         }
-        return lines
+        return result
     }
 }
