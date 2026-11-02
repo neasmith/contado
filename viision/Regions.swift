@@ -1,7 +1,6 @@
 import Foundation
 
-/// Точка на карте. Ключи lat/lon как в ответах OpenStreetMap, поэтому одна структура
-/// годится и для чтения ответа сервера, и для нашего файла.
+/// Точка на карте. Ключи lat/lon — как в файле границ.
 nonisolated struct GeoPoint: Codable, Sendable, Equatable, LatLon {
     let latitude: Double
     let longitude: Double
@@ -25,106 +24,31 @@ nonisolated struct Region: Codable, Sendable, Identifiable {
 
 // MARK: - Файл
 
-/// Границы храним в Documents/Areas/regions.json, чтобы качать их один раз.
+/// Границы лежат внутри приложения: OSM/bologna-areas.json.
+/// Его готовит скрипт tools/make_osm_data.py из выгрузки OpenStreetMap.
 nonisolated enum RegionsFile {
-    static var url: URL {
-        URL.documentsDirectory.appending(path: "Areas/regions.json")
-    }
+    static let name = "bologna-areas"
 
     static func load() -> [Region]? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
+        guard let url = Bundle.main.url(forResource: name, withExtension: "json")
+                ?? Bundle.main.url(forResource: name, withExtension: "json", subdirectory: "OSM"),
+              let data = try? Data(contentsOf: url) else { return nil }
         return try? JSONDecoder().decode([Region].self, from: data)
     }
 
-    static func save(_ regions: [Region]) throws {
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
-                                                withIntermediateDirectories: true)
-        try JSONEncoder().encode(regions).write(to: url, options: .atomic)
+    /// Раньше приложение скачивало границы и улицы само. Эти файлы больше не нужны — убираем.
+    static func removeOldDownloads() {
+        let folder = URL.documentsDirectory.appending(path: "Areas")
+        try? FileManager.default.removeItem(at: folder.appending(path: "Streets"))
+        try? FileManager.default.removeItem(at: folder.appending(path: "regions.json"))
     }
 }
 
-// MARK: - Сборка из ответа OSM
+// MARK: - Точка внутри области
 
-nonisolated enum RegionBuilder {
-    /// Провинция, в которой лежит центр Болоньи, и все коммуны (8) и кварталы (10) в ней.
-    static let query = """
-    [out:json][timeout:180];
-    is_in(44.4939,11.3426)->.here;
-    area.here["boundary"="administrative"]["admin_level"="6"]->.province;
-    (
-      rel(pivot.province);
-      rel["boundary"="administrative"]["admin_level"~"^(8|10)$"](area.province);
-    );
-    out geom;
-    """
-
-    static func build(from data: Data) throws -> [Region] {
-        let answer = try JSONDecoder().decode(OverpassResult.self, from: data)
-        if let remark = answer.remark, remark.contains("error") {
-            throw OverpassError.server(remark)
-        }
-
-        // 1. Все отношения с названием, уровнем и хотя бы одним замкнутым контуром.
-        var all: [Region] = []
-        for element in answer.elements where element.type == "relation" {
-            guard let tags = element.tags, let name = tags["name"],
-                  let level = Int(tags["admin_level"] ?? "") else { continue }
-            let ways = (element.members ?? []).filter { $0.type == "way" }.compactMap(\.geometry)
-            let rings = assembleRings(ways)
-            guard !rings.isEmpty else { continue }
-            all.append(Region(id: element.id, name: name, level: level, parentID: nil, rings: rings))
-        }
-
-        // 2. Провинция и её коммуны. Соседние коммуны (общая граница) отсеиваем:
-        //    оставляем коммуну, только если точка внутри неё лежит в провинции.
-        guard let province = all.first(where: { $0.level == 6 }) else {
-            throw OverpassError.server("Province not found in the OpenStreetMap answer.")
-        }
-        let provinceShape = RegionShape(rings: province.rings)
-        var result = [province]
-        var comuni: [(region: Region, shape: RegionShape)] = []
-        for var region in all where region.level == 8 {
-            let p = interiorPoint(of: region.rings)
-            guard provinceShape.contains(latitude: p.latitude, longitude: p.longitude) else { continue }
-            region.parentID = province.id
-            comuni.append((region, RegionShape(rings: region.rings)))
-            result.append(region)
-        }
-
-        // 3. Кварталы: родитель — коммуна, в которой лежит точка внутри квартала.
-        for var region in all where region.level == 10 {
-            let p = interiorPoint(of: region.rings)
-            guard let parent = comuni.first(where: {
-                $0.shape.contains(latitude: p.latitude, longitude: p.longitude)
-            }) else { continue }
-            region.parentID = parent.region.id
-            result.append(region)
-        }
-        return result
-    }
-
-    /// Граница в OSM — куски линий в случайном порядке и направлении.
-    /// Берём кусок и цепляем следующий, который начинается или кончается там, где кончился наш.
-    static func assembleRings(_ ways: [[GeoPoint]]) -> [[GeoPoint]] {
-        var pool = ways.filter { $0.count >= 2 }
-        var rings: [[GeoPoint]] = []
-        while var ring = pool.popLast() {
-            while ring.first != ring.last, let end = ring.last,
-                  let k = pool.firstIndex(where: { $0.first == end || $0.last == end }) {
-                let next = pool.remove(at: k)
-                let piece = next.first == end ? next : Array(next.reversed())
-                ring.append(contentsOf: piece.dropFirst())
-            }
-            // Незамкнувшийся контур (дыра в данных OSM) выбрасываем.
-            if ring.first == ring.last, ring.count >= 4 {
-                rings.append(ring)
-            }
-        }
-        return rings
-    }
-
+nonisolated enum RegionGeometry {
     /// Точка гарантированно внутри области: проводим горизонтальную линию через середину
-    /// и берём середину самого широкого участка, который лежит внутри.
+    /// и берём середину самого широкого участка, который лежит внутри. Нужна для подписи на карте.
     static func interiorPoint(of rings: [[GeoPoint]]) -> GeoPoint {
         func span(_ ring: [GeoPoint]) -> Double {
             let lats = ring.map(\.latitude)
@@ -266,7 +190,7 @@ nonisolated struct AreaOutline: Sendable {
             result[region.id] = AreaOutline(
                 id: region.id,
                 rings: region.rings.map { LineSimplifier.simplify($0, tolerance: 15) },
-                label: RegionBuilder.interiorPoint(of: region.rings))
+                label: RegionGeometry.interiorPoint(of: region.rings))
         }
         return result
     }

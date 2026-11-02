@@ -1,0 +1,296 @@
+//
+//  StreetCoverage.swift
+//  viision
+//
+//  Сколько улиц пройдено. Режем улицы на кусочки по 10 м и смотрим,
+//  проходил ли рядом трек и в ту же сторону. Правила — как в прототипе на Python.
+//
+
+import Foundation
+
+/// Итог по одной области.
+nonisolated struct AreaCoverage: Codable, Sendable {
+    var total = 0.0          // м: длина всех улиц области
+    var covered = 0.0        // м: из них пройдено
+    var streets = 0          // улиц с названием
+    var streetsDone = 0      // из них пройдено от 90% длины
+
+    var percent: Double { total > 0 ? covered / total * 100 : 0 }
+
+    mutating func add(_ other: AreaCoverage) {
+        total += other.total
+        covered += other.covered
+        streets += other.streets
+        streetsDone += other.streetsDone
+    }
+}
+
+// MARK: - Точки треков
+
+/// Точка трека для подсчёта: где была и куда двигалась.
+nonisolated struct TrackSample: Sendable {
+    let latitude: Double
+    let longitude: Double
+    let bearing: Double      // направление движения в градусах
+}
+
+nonisolated enum TrackSamples {
+    /// Точки треков (только велосипед и пешком) каждые 5 м внутри прямоугольника области.
+    /// В Komoot точки идут примерно через 10 м, поэтому добавляем промежуточные.
+    static func make(from tracks: [Track], inside region: Region) -> [TrackSample] {
+        let shape = RegionShape(rings: region.rings)
+        let margin = 0.001   // ≈ 100 м: точки чуть за границей тоже пригодятся
+        var samples: [TrackSample] = []
+        for track in tracks {
+            let points = track.points
+            for segment in track.analysis.segments where segment.kind == .bike || segment.kind == .walk {
+                guard segment.endIndex > segment.startIndex else { continue }
+                for k in segment.startIndex..<segment.endIndex {
+                    let a = points[k], b = points[k + 1]
+                    // Дыра в записи: как двигался между этими точками — неизвестно.
+                    guard b.time.timeIntervalSince(a.time) <= Thresholds.gap else { continue }
+                    guard a.latitude >= shape.minLat - margin, a.latitude <= shape.maxLat + margin,
+                          a.longitude >= shape.minLon - margin, a.longitude <= shape.maxLon + margin
+                    else { continue }
+
+                    let ky = StreetCoverage.metersPerDegree
+                    let kx = ky * cos(a.latitude * .pi / 180)
+                    let dx = (b.longitude - a.longitude) * kx
+                    let dy = (b.latitude - a.latitude) * ky
+                    let length = (dx * dx + dy * dy).squareRoot()
+                    guard length > 0 else { continue }
+                    let bearing = atan2(dy, dx) * 180 / .pi
+                    let n = max(1, Int((length / StreetCoverage.sampleSpacing).rounded(.up)))
+                    for i in 0..<n {
+                        let f = Double(i) / Double(n)
+                        samples.append(TrackSample(latitude: a.latitude + (b.latitude - a.latitude) * f,
+                                                   longitude: a.longitude + (b.longitude - a.longitude) * f,
+                                                   bearing: bearing))
+                    }
+                }
+            }
+        }
+        return samples
+    }
+}
+
+// MARK: - Подсчёт
+
+nonisolated enum StreetCoverage {
+    static let metersPerDegree = 6_371_000.0 * .pi / 180   // ≈ 111 км на градус широты
+    static let pieceLength = 10.0      // м: на такие кусочки режем улицы
+    static let sampleSpacing = 5.0     // м: шаг точек трека
+    static let tolerance = 15.0        // м: насколько далеко от улицы может быть точка
+    static let maxAngle = 30.0         // градусов: двигался вдоль улицы, а не поперёк
+    static let cellSize = 25.0         // м: клетка сетки для быстрого поиска
+    static let doneShare = 0.9         // улица пройдена, если пройдено 90% её длины
+
+    /// Кусочек улицы в плоских координатах (метры от центра коммуны).
+    nonisolated struct Piece: Sendable {
+        let ax, ay, bx, by: Double
+        let length: Double
+        let bearing: Double
+        let street: Int32       // номер улицы в списке названий
+        let district: Int16     // номер квартала или −1
+    }
+
+    /// Покрытие одной коммуны и её кварталов: номер области → итог.
+    static func compute(comune: Region, districts: [Region],
+                        ways: [StreetWay], samples: [TrackSample]) -> [Int64: AreaCoverage] {
+        let shape = RegionShape(rings: comune.rings)
+        let districtShapes = districts.map { RegionShape(rings: $0.rings) }
+
+        // Плоские координаты в метрах вокруг центра коммуны: на таком масштабе Земля почти плоская.
+        let lat0 = (shape.minLat + shape.maxLat) / 2
+        let lon0 = (shape.minLon + shape.maxLon) / 2
+        let ky = metersPerDegree
+        let kx = ky * cos(lat0 * .pi / 180)
+
+        // 1. Режем улицы на кусочки ≤ 10 м. Кусочек относится к коммуне (и кварталу),
+        //    если его середина внутри, — так улицы на границе делятся между соседями.
+        var pieces: [Piece] = []
+        var streetNames: [String] = []          // название улицы или «#номер» у безымянной линии
+        var streetNumber: [String: Int32] = [:]
+        for way in ways {
+            let key = way.name ?? "#\(way.id)"
+            let street: Int32
+            if let known = streetNumber[key] {
+                street = known
+            } else {
+                street = Int32(streetNames.count)
+                streetNumber[key] = street
+                streetNames.append(key)
+            }
+            let count = way.coords.count / 2
+            guard count >= 2 else { continue }
+            for i in 0..<(count - 1) {
+                let lat1 = way.coords[2 * i], lon1 = way.coords[2 * i + 1]
+                let lat2 = way.coords[2 * i + 2], lon2 = way.coords[2 * i + 3]
+                let x1 = (lon1 - lon0) * kx, y1 = (lat1 - lat0) * ky
+                let x2 = (lon2 - lon0) * kx, y2 = (lat2 - lat0) * ky
+                let length = hypot(x2 - x1, y2 - y1)
+                guard length > 0 else { continue }
+                let bearing = atan2(y2 - y1, x2 - x1) * 180 / .pi
+                let n = max(1, Int((length / pieceLength).rounded(.up)))
+                for j in 0..<n {
+                    let f1 = Double(j) / Double(n)
+                    let f2 = Double(j + 1) / Double(n)
+                    let fm = (f1 + f2) / 2
+                    let midLat = lat1 + (lat2 - lat1) * fm
+                    let midLon = lon1 + (lon2 - lon1) * fm
+                    guard shape.contains(latitude: midLat, longitude: midLon) else { continue }
+                    let district = districtShapes.firstIndex(where: {
+                        $0.contains(latitude: midLat, longitude: midLon)
+                    }) ?? -1
+                    pieces.append(Piece(ax: x1 + (x2 - x1) * f1, ay: y1 + (y2 - y1) * f1,
+                                        bx: x1 + (x2 - x1) * f2, by: y1 + (y2 - y1) * f2,
+                                        length: length / Double(n), bearing: bearing,
+                                        street: street, district: Int16(district)))
+                }
+            }
+        }
+
+        // 2. Сетка: для каждой клетки 25×25 м — какие кусочки её задевают.
+        //    Тогда для точки трека проверяем только кусочки из соседних клеток, а не все.
+        let minX = (shape.minLon - lon0) * kx - cellSize
+        let minY = (shape.minLat - lat0) * ky - cellSize
+        let maxX = (shape.maxLon - lon0) * kx + cellSize
+        let maxY = (shape.maxLat - lat0) * ky + cellSize
+        let columns = Int((maxX - minX) / cellSize) + 1
+        let rows = Int((maxY - minY) / cellSize) + 1
+        func column(_ x: Double) -> Int { min(columns - 1, max(0, Int((x - minX) / cellSize))) }
+        func row(_ y: Double) -> Int { min(rows - 1, max(0, Int((y - minY) / cellSize))) }
+
+        // Сначала считаем, сколько кусочков в каждой клетке, потом раскладываем их подряд в один массив:
+        // кусочки клетки c лежат в cellPieces[cellStart[c] ..< cellStart[c + 1]].
+        var cellStart = [Int](repeating: 0, count: columns * rows + 1)
+        for p in pieces {
+            for cx in column(min(p.ax, p.bx))...column(max(p.ax, p.bx)) {
+                for cy in row(min(p.ay, p.by))...row(max(p.ay, p.by)) {
+                    cellStart[cy * columns + cx + 1] += 1
+                }
+            }
+        }
+        for c in 0..<(columns * rows) {
+            cellStart[c + 1] += cellStart[c]
+        }
+        var cellNext = cellStart
+        var cellPieces = [Int32](repeating: 0, count: cellStart[columns * rows])
+        for (index, p) in pieces.enumerated() {
+            for cx in column(min(p.ax, p.bx))...column(max(p.ax, p.bx)) {
+                for cy in row(min(p.ay, p.by))...row(max(p.ay, p.by)) {
+                    let c = cy * columns + cx
+                    cellPieces[cellNext[c]] = Int32(index)
+                    cellNext[c] += 1
+                }
+            }
+        }
+
+        // 3. Точки треков. Кусочек пройден, если точка ближе 15 м
+        //    и двигался вдоль него (разница направлений до 30°, в любую сторону).
+        var covered = [Bool](repeating: false, count: pieces.count)
+        for sample in samples {
+            let x = (sample.longitude - lon0) * kx
+            let y = (sample.latitude - lat0) * ky
+            guard x >= minX, x <= maxX, y >= minY, y <= maxY else { continue }
+            let cx = column(x), cy = row(y)
+            // 15 м меньше клетки, поэтому хватает своей клетки и соседних.
+            for gx in max(0, cx - 1)...min(columns - 1, cx + 1) {
+                for gy in max(0, cy - 1)...min(rows - 1, cy + 1) {
+                    let c = gy * columns + gx
+                    for k in cellStart[c]..<cellStart[c + 1] {
+                        let index = Int(cellPieces[k])
+                        guard !covered[index] else { continue }
+                        let piece = pieces[index]
+                        guard distance(x, y, to: piece) <= tolerance,
+                              angleDifference(sample.bearing, piece.bearing) <= maxAngle else { continue }
+                        covered[index] = true
+                    }
+                }
+            }
+        }
+
+        // 4. Итоги: коммуна, кварталы, улицы (пройдена — от 90% длины).
+        var comuneResult = AreaCoverage()
+        var districtResults = [AreaCoverage](repeating: AreaCoverage(), count: districts.count)
+        var streetTotal = [Double](repeating: 0, count: streetNames.count)
+        var streetCovered = [Double](repeating: 0, count: streetNames.count)
+        // Улица внутри квартала: ключ = номер квартала × число улиц + номер улицы.
+        var districtStreetTotal: [Int: Double] = [:]
+        var districtStreetCovered: [Int: Double] = [:]
+        for (index, piece) in pieces.enumerated() {
+            let done = covered[index] ? piece.length : 0
+            let s = Int(piece.street)
+            comuneResult.total += piece.length
+            comuneResult.covered += done
+            streetTotal[s] += piece.length
+            streetCovered[s] += done
+            if piece.district >= 0 {
+                let d = Int(piece.district)
+                districtResults[d].total += piece.length
+                districtResults[d].covered += done
+                let key = d * streetNames.count + s
+                districtStreetTotal[key, default: 0] += piece.length
+                districtStreetCovered[key, default: 0] += done
+            }
+        }
+        // Улицами считаем только линии с названием: безымянная дорожка в парке — не «улица».
+        for s in streetNames.indices where streetTotal[s] > 0 && !streetNames[s].hasPrefix("#") {
+            comuneResult.streets += 1
+            if streetCovered[s] >= streetTotal[s] * doneShare { comuneResult.streetsDone += 1 }
+        }
+        for (key, total) in districtStreetTotal where !streetNames[key % streetNames.count].hasPrefix("#") {
+            let d = key / streetNames.count
+            districtResults[d].streets += 1
+            if (districtStreetCovered[key] ?? 0) >= total * doneShare { districtResults[d].streetsDone += 1 }
+        }
+
+        var result: [Int64: AreaCoverage] = [comune.id: comuneResult]
+        for (d, district) in districts.enumerated() {
+            result[district.id] = districtResults[d]
+        }
+        return result
+    }
+
+    /// Расстояние от точки до кусочка (до ближайшей точки отрезка), м.
+    static func distance(_ x: Double, _ y: Double, to p: Piece) -> Double {
+        let dx = p.bx - p.ax, dy = p.by - p.ay
+        let length2 = dx * dx + dy * dy
+        let t = length2 > 0 ? max(0, min(1, ((x - p.ax) * dx + (y - p.ay) * dy) / length2)) : 0
+        let qx = p.ax + t * dx - x, qy = p.ay + t * dy - y
+        return (qx * qx + qy * qy).squareRoot()
+    }
+
+    /// Разница направлений без учёта стороны: 0…90°. Туда и обратно — одно и то же.
+    static func angleDifference(_ a: Double, _ b: Double) -> Double {
+        let d = abs(a - b).truncatingRemainder(dividingBy: 180)
+        return min(d, 180 - d)
+    }
+}
+
+// MARK: - Файл с результатами
+
+/// Посчитанные проценты: для каких поездок и по каким данным улиц.
+/// Если и поездки, и данные те же — при запуске ничего не считаем.
+nonisolated struct CoverageCache: Codable, Sendable {
+    let trackIDs: [String]
+    let dataVersion: String
+    let areas: [Int64: AreaCoverage]
+}
+
+nonisolated enum CoverageFile {
+    static var url: URL {
+        URL.documentsDirectory.appending(path: "Areas/coverage.json")
+    }
+
+    static func load() -> CoverageCache? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(CoverageCache.self, from: data)
+    }
+
+    static func save(_ cache: CoverageCache) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        try JSONEncoder().encode(cache).write(to: url, options: .atomic)
+    }
+}

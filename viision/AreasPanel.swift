@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Панель режима Streets: выбранная область и её части.
+/// Панель режима Streets: выбранная область, сколько в ней пройдено улиц, и её части.
 /// Нажатие на часть — перейти внутрь, стрелка сверху — на уровень выше.
 struct AreasPanel: View {
     @Environment(TrackStore.self) private var store
@@ -18,10 +18,10 @@ struct AreasPanel: View {
                 Spacer()
             }
         }
-        // Пересчёт, когда поездки догрузились или их стало больше/меньше.
+        // Запуск подсчёта, когда поездки загрузились или их стало больше/меньше.
         .task(id: "\(store.isBusy)-\(store.tracks.count)") {
             guard !store.isBusy else { return }
-            await areas.refresh(tracks: store.tracks)
+            areas.start(tracks: store.tracks)
         }
     }
 
@@ -37,8 +37,15 @@ struct AreasPanel: View {
                     }
                 }
                 Text(focus.displayName).font(.title2.bold())
-                Text("\(focus.kindTitle) · \(ridesText(areas.rides(in: focus)))")
-                    .foregroundStyle(.secondary)
+                if let result = areas.coverage[focus.id] {
+                    Text("\(percentText(result)) of streets").font(.headline)
+                    Text("\(km(result.covered)) of \(km(result.total)) km · \(result.streetsDone) of \(result.streets) streets done · \(ridesText(areas.rides(in: focus)))")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("\(focus.kindTitle) · \(ridesText(areas.rides(in: focus)))")
+                        .foregroundStyle(.secondary)
+                }
             } else {
                 Text("Streets").font(.title2.bold())
             }
@@ -50,8 +57,9 @@ struct AreasPanel: View {
         let children = areas.children(of: focus)
         // Номер цвета — по алфавитному порядку, как на карте.
         let colorIndex = Dictionary(uniqueKeysWithValues: children.enumerated().map { ($0.element.id, $0.offset) })
+        // Сверху — где больше пройдено.
         let visited = children.filter { areas.rides(in: $0) > 0 }
-            .sorted { areas.rides(in: $0) > areas.rides(in: $1) }
+            .sorted { (percentValue($0), areas.rides(in: $0)) > (percentValue($1), areas.rides(in: $1)) }
         let notVisited = children.filter { areas.rides(in: $0) == 0 }
 
         return List {
@@ -76,16 +84,16 @@ struct AreasPanel: View {
         switch areas.status {
         case .loading:
             Text("Loading…").foregroundStyle(.secondary)
-        case .downloading:
-            Text("Downloading boundaries from OpenStreetMap (one time)…").foregroundStyle(.secondary)
         case .counting:
-            Text("Counting…").foregroundStyle(.secondary)
+            Text("Counting rides…").foregroundStyle(.secondary)
+        case .calculating(let done, let total):
+            Text("Calculating streets: \(done + 1) of \(total) municipalities…").foregroundStyle(.secondary)
         case .ready:
             EmptyView()
         case .failed(let message):
             Text(message).foregroundStyle(.red)
             Button("Try again") {
-                Task { await areas.refresh(tracks: store.tracks) }
+                areas.start(tracks: store.tracks)
             }
         }
     }
@@ -100,7 +108,9 @@ struct AreasPanel: View {
                     .frame(width: 10, height: 10)
                 Text(region.name)
                 Spacer()
-                Text(ridesText(areas.rides(in: region))).foregroundStyle(.secondary)
+                Text(rowValue(region))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.tertiary)
@@ -109,9 +119,28 @@ struct AreasPanel: View {
         .tint(.primary)
     }
 
+    /// Процент улиц; «…» — ещё не посчитано.
+    private func rowValue(_ region: Region) -> String {
+        guard let result = areas.coverage[region.id] else { return "…" }
+        return percentText(result)
+    }
+
+    private func percentValue(_ region: Region) -> Double {
+        areas.coverage[region.id]?.percent ?? -1
+    }
+
+    private func percentText(_ result: AreaCoverage) -> String {
+        String(format: "%.1f%%", result.percent)
+    }
+
+    private func km(_ meters: Double) -> String {
+        let value = meters / 1000
+        return value < 10 ? String(format: "%.1f", value) : String(format: "%.0f", value)
+    }
+
     private func ridesText(_ count: Int) -> String {
         switch count {
-        case 0: return "—"
+        case 0: return "no rides"
         case 1: return "1 ride"
         default: return "\(count) rides"
         }
