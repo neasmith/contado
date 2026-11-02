@@ -2,8 +2,8 @@
 //  Streets.swift
 //  viision
 //
-//  Улицы коммун. Файлы лежат внутри приложения (папка OSM) в двоичном виде,
-//  их готовит скрипт tools/make_osm_data.py из выгрузки OpenStreetMap. Здесь — только чтение.
+//  Улицы коммуны в двоичном формате VSTR. Файлы готовит build_country.py
+//  в репозитории viision-data; приложение получает их внутри файла региона (MapData.swift).
 //
 
 import Foundation
@@ -16,7 +16,7 @@ nonisolated struct StreetWay: Sendable {
     let coords: [Double]     // широта, долгота, широта, долгота…
 
     /// Типы дорог. В файле хранится номер в этом списке, поэтому порядок менять нельзя:
-    /// он должен совпадать со списком KINDS в скрипте.
+    /// он должен совпадать со списком KINDS в build_country.py.
     static let kinds = [
         "residential", "living_street", "pedestrian", "unclassified", "road",
         "tertiary", "tertiary_link", "secondary", "secondary_link", "primary", "primary_link",
@@ -24,40 +24,27 @@ nonisolated struct StreetWay: Sendable {
     ]
 }
 
-/// Файлы streets-<номер коммуны>.bin внутри приложения.
+/// Чтение улиц коммуны.
 ///
-/// Как устроен файл (все числа — младший байт первым):
+/// Как устроены данные (все числа — младший байт первым):
 ///   «VSTR» — метка формата, 4 байта
 ///   версия UInt32, число названий UInt32
 ///   названия: длина UInt16 и сами буквы (UTF-8)
 ///   число линий UInt32
 ///   каждая линия: номер Int64, номер названия Int32 (−1 — без названия),
 ///                 тип UInt8, число точек UInt32,
-///                 точки: широта Int32, долгота Int32 (градусы × 1 000 000)
-nonisolated enum StreetsFile {
+///                 точки: широта Int32, долгота Int32 (градусы × 1 000 000).
+///   В версии 2 первая точка записана как есть, а остальные — разницей от предыдущей:
+///   так данные сжимаются в 2–3 раза лучше.
+nonisolated enum StreetsCodec {
     static let magic: UInt32 = 0x5254_5356       // байты «V», «S», «T», «R»
-    static let version: UInt32 = 1
-    /// Какие данные лежат в приложении. Поменяли файлы — меняем и это:
-    /// тогда посчитанные раньше проценты пересчитаются.
-    static let dataVersion = "bologna-2026-11-02"
 
-    static func url(for id: Int64) -> URL? {
-        let name = "streets-\(id)"
-        return Bundle.main.url(forResource: name, withExtension: "bin")
-            ?? Bundle.main.url(forResource: name, withExtension: "bin", subdirectory: "OSM")
-    }
-
-    static func load(_ id: Int64) -> [StreetWay]? {
-        guard let file = url(for: id), let data = try? Data(contentsOf: file) else { return nil }
-        return decode(data)
-    }
-
-    /// Читаем файл по порядку: метка, версия, названия, линии. nil — файл чужой или битый.
+    /// nil — данные чужие или битые.
     static func decode(_ data: Data) -> [StreetWay]? {
         data.withUnsafeBytes { bytes -> [StreetWay]? in
             var reader = ByteReader(bytes: bytes)
             guard reader.read(UInt32.self) == magic,
-                  reader.read(UInt32.self) == version,
+                  let version = reader.read(UInt32.self), version == 1 || version == 2,
                   let nameCount = reader.read(UInt32.self) else { return nil }
 
             var names: [String] = []
@@ -78,9 +65,19 @@ nonisolated enum StreetsFile {
                       let pointCount = reader.read(UInt32.self) else { return nil }
                 var coords: [Double] = []
                 coords.reserveCapacity(Int(pointCount) * 2)
-                for _ in 0..<(Int(pointCount) * 2) {
-                    guard let value = reader.read(Int32.self) else { return nil }
-                    coords.append(Double(value) / 1_000_000)   // миллионные доли градуса → градусы
+                var lat: Int64 = 0
+                var lon: Int64 = 0
+                for _ in 0..<pointCount {
+                    guard let a = reader.read(Int32.self), let b = reader.read(Int32.self) else { return nil }
+                    if version == 2 {
+                        lat += Int64(a)       // разница от предыдущей точки
+                        lon += Int64(b)
+                    } else {
+                        lat = Int64(a)
+                        lon = Int64(b)
+                    }
+                    coords.append(Double(lat) / 1_000_000)   // миллионные доли градуса → градусы
+                    coords.append(Double(lon) / 1_000_000)
                 }
                 let name = nameIndex >= 0 && Int(nameIndex) < names.count ? names[Int(nameIndex)] : nil
                 let kindName = Int(kind) < StreetWay.kinds.count ? StreetWay.kinds[Int(kind)] : "unknown"
@@ -91,7 +88,7 @@ nonisolated enum StreetsFile {
     }
 }
 
-/// Читает числа из байтов подряд и сдвигается дальше. nil — файл кончился раньше времени.
+/// Читает числа из байтов подряд и сдвигается дальше. nil — данные кончились раньше времени.
 nonisolated struct ByteReader {
     let bytes: UnsafeRawBufferPointer
     var offset = 0
@@ -99,7 +96,7 @@ nonisolated struct ByteReader {
     mutating func read<T: FixedWidthInteger>(_ type: T.Type) -> T? {
         let size = MemoryLayout<T>.size
         guard offset + size <= bytes.count else { return nil }
-        // Числа в файле стоят вплотную, без выравнивания, поэтому loadUnaligned.
+        // Числа стоят вплотную, без выравнивания, поэтому loadUnaligned.
         let value = bytes.loadUnaligned(fromByteOffset: offset, as: T.self)
         offset += size
         return T(littleEndian: value)

@@ -85,6 +85,10 @@ struct ContentView: View {
         .onChange(of: areas.focus?.id) {
             if mode == .streets { resetCamera() }
         }
+        // Скачали или удалили регион — у области мог появиться (или пропасть) контур.
+        .onChange(of: areas.downloaded) {
+            if mode == .streets { resetCamera() }
+        }
         // Загрузка или импорт закончились — показываем всё.
         .onChange(of: store.isBusy) {
             if !store.isBusy { resetCamera() }
@@ -124,9 +128,10 @@ struct ContentView: View {
     }
 
     /// В Activities — все поездки разом, в Streets — выбранная область.
+    /// У коммуны нескачанного региона контура нет — тогда показываем область выше (провинцию).
     private func resetCamera() {
         if mode == .streets {
-            if let focus = areas.focus { showRegion(focus) }
+            if let focus = areas.focus, let target = areas.shaped(focus) { showRegion(target) }
         } else {
             withAnimation { camera = .automatic }
         }
@@ -162,7 +167,9 @@ struct ContentView: View {
 
     /// Подлёт к области (коммуне, кварталу, провинции).
     private func showRegion(_ region: Region) {
-        withAnimation { camera = .rect(abovePanel(region.mapRect)) }
+        let rect = region.mapRect
+        guard !rect.isNull else { return }
+        withAnimation { camera = .rect(abovePanel(rect)) }
     }
 
     /// Панель закрывает низ карты. Добавляем к рамке пустое место снизу,

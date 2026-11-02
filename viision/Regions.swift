@@ -1,6 +1,6 @@
 import Foundation
 
-/// Точка на карте. Ключи lat/lon — как в файле границ.
+/// Точка на карте. Ключи lat/lon — короткие, так файлы меньше.
 nonisolated struct GeoPoint: Codable, Sendable, Equatable, LatLon {
     let latitude: Double
     let longitude: Double
@@ -19,29 +19,10 @@ nonisolated struct Region: Codable, Sendable, Identifiable {
     var parentID: Int64?   // провинция для коммуны, коммуна для квартала
     /// Замкнутые контуры (первая точка = последней). Их может быть несколько (анклавы),
     /// а «дырки» внутри учитываются сами правилом чёт-нечет.
+    /// Пусто — контур пока неизвестен (коммуна в нескачанном регионе).
     let rings: [[GeoPoint]]
-}
 
-// MARK: - Файл
-
-/// Границы лежат внутри приложения: OSM/bologna-areas.json.
-/// Его готовит скрипт tools/make_osm_data.py из выгрузки OpenStreetMap.
-nonisolated enum RegionsFile {
-    static let name = "bologna-areas"
-
-    static func load() -> [Region]? {
-        guard let url = Bundle.main.url(forResource: name, withExtension: "json")
-                ?? Bundle.main.url(forResource: name, withExtension: "json", subdirectory: "OSM"),
-              let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode([Region].self, from: data)
-    }
-
-    /// Раньше приложение скачивало границы и улицы само. Эти файлы больше не нужны — убираем.
-    static func removeOldDownloads() {
-        let folder = URL.documentsDirectory.appending(path: "Areas")
-        try? FileManager.default.removeItem(at: folder.appending(path: "Streets"))
-        try? FileManager.default.removeItem(at: folder.appending(path: "regions.json"))
-    }
+    var hasShape: Bool { !rings.isEmpty }
 }
 
 // MARK: - Точка внутри области
@@ -153,23 +134,39 @@ nonisolated struct RegionShape: Sendable {
 
 nonisolated enum RegionVisits {
     /// Сколько поездок прошло через каждую область. Считаем только велосипед и пешком.
+    /// Областей тысячи, поэтому сначала раскладываем их по клеткам 0,1° × 0,1°:
+    /// для точки трека проверяем только области своей клетки.
     static func count(tracks: [Track], regions: [Region]) -> [Int64: Int] {
-        let shapes = regions.map { RegionShape(rings: $0.rings) }
+        let shaped = regions.filter(\.hasShape)
+        let shapes = shaped.map { RegionShape(rings: $0.rings) }
+        let cell = 0.1
+        func key(_ row: Int, _ column: Int) -> Int64 { Int64(row) << 32 | Int64(UInt32(bitPattern: Int32(column))) }
+        var grid: [Int64: [Int]] = [:]
+        for (index, shape) in shapes.enumerated() {
+            for row in Int((shape.minLat / cell).rounded(.down))...Int((shape.maxLat / cell).rounded(.down)) {
+                for column in Int((shape.minLon / cell).rounded(.down))...Int((shape.maxLon / cell).rounded(.down)) {
+                    grid[key(row, column), default: []].append(index)
+                }
+            }
+        }
+
         var result: [Int64: Int] = [:]
         for track in tracks {
             var visited = Set<Int>()   // индексы областей, где поездка уже была
             for segment in track.analysis.segments where segment.kind == .bike || segment.kind == .walk {
                 for k in segment.startIndex...segment.endIndex {
                     let point = track.points[k]
-                    for (index, shape) in shapes.enumerated() where !visited.contains(index) {
-                        if shape.contains(latitude: point.latitude, longitude: point.longitude) {
+                    let row = Int((point.latitude / cell).rounded(.down))
+                    let column = Int((point.longitude / cell).rounded(.down))
+                    for index in grid[key(row, column)] ?? [] where !visited.contains(index) {
+                        if shapes[index].contains(latitude: point.latitude, longitude: point.longitude) {
                             visited.insert(index)
                         }
                     }
                 }
             }
             for index in visited {
-                result[regions[index].id, default: 0] += 1
+                result[shaped[index].id, default: 0] += 1
             }
         }
         return result
@@ -186,7 +183,7 @@ nonisolated struct AreaOutline: Sendable {
 
     static func outlines(for regions: [Region]) -> [Int64: AreaOutline] {
         var result: [Int64: AreaOutline] = [:]
-        for region in regions {
+        for region in regions where region.hasShape {
             result[region.id] = AreaOutline(
                 id: region.id,
                 rings: region.rings.map { LineSimplifier.simplify($0, tolerance: 15) },

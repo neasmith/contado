@@ -20,7 +20,9 @@ extension AreaOutline {
 
 extension Region {
     /// Прямоугольник вокруг области с небольшим запасом — для подлёта камеры.
+    /// У области без контура — пустой (.null).
     var mapRect: MKMapRect {
+        guard hasShape else { return .null }
         let all = rings.joined()
         let lats = all.map(\.latitude)
         let lons = all.map(\.longitude)
@@ -49,7 +51,8 @@ struct AreasMapContent: MapContent {
                         .stroke(AreaPalette.color(index), lineWidth: 1.5)
                 }
                 // 55 подписей коммун на всю провинцию налезут друг на друга — там их не ставим.
-                if children.count <= 15 {
+                // 20 регионов Италии ещё читаются.
+                if children.count <= 25 {
                     Annotation("", coordinate: outline.labelCoordinate, anchor: .center) {
                         Text(child.name)
                             .font(.caption2.weight(.semibold))
