@@ -43,11 +43,26 @@ struct ActivitiesPanel: View {
         }
     }
 
+    /// Сколько всего поездок и километров: «62 activities · 3,412 km».
+    private var totals: String {
+        let count = store.tracks.count
+        let km = store.tracks.reduce(0.0) { $0 + $1.distance } / 1000
+        let distance = km.formatted(.number.precision(.fractionLength(0)))
+        return "\(count) \(count == 1 ? "activity" : "activities") · \(distance) km"
+    }
+
     private var activityList: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("Activities")
-                    .font(.title2.bold())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Activities")
+                        .font(.title2.bold())
+                    if !store.tracks.isEmpty {
+                        Text(totals)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 Spacer()
                 if store.isBusy || store.isSyncing { ProgressView() }
                 // Komoot: подключить или синхронизировать.

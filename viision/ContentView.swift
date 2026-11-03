@@ -35,6 +35,7 @@ struct ContentView: View {
             }
             .onChange(of: areas.cityFocusID) {
                 if mode == .cities { resetCamera() }
+                areas.loadStreets(for: areas.cityFocus)
             }
             .onChange(of: areas.cities) {
                 if mode == .cities { resetCamera() }
@@ -72,10 +73,18 @@ struct ContentView: View {
                                         areaChildren: children,
                                         outlines: areas.outlines,
                                         style: areaStyle(children),
-                                        areasKey: areasKey(children)),
+                                        areasKey: areasKey(children),
+                                        streets: mapStreets),
                         camera: camera,
                         panel: mapPanel)
             .equatable()
+    }
+
+    /// Улицы на карте: только в Cities, когда открыт город или его квартал.
+    private var mapStreets: CityStreets? {
+        guard mode == .cities, let focus = areas.cityFocus,
+              let streets = areas.cityStreets, streets.cityID == areas.cityOf(focus)?.id else { return nil }
+        return streets
     }
 
     private var mapPanel: MapPanel {

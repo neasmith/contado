@@ -49,6 +49,7 @@ OpenStreetMap ─▶ Geofabrik ─▶ GitHub Actions: osmium tags-filter + build
 | `Maps/it-comuni.vpkg` | упрощённые границы всех коммун (для Places) | GitHub, ~3 МБ |
 | `Maps/province-<номер>.vpkg` | провинции моих городов: точные границы и улицы | GitHub, несколько МБ каждая |
 | `Areas/coverage.json` | посчитанные проценты (для каких поездок и какой версии данных) | приложение |
+| `Areas/covered-<номер>.json` | пройденные куски улиц города — для карты в Cities | приложение |
 
 Лишнее в `Maps` (провинции убранных городов, старые `region-*.vpkg`) приложение удаляет само.
 
@@ -90,7 +91,7 @@ OpenStreetMap ─▶ Geofabrik ─▶ GitHub Actions: osmium tags-filter + build
 | `MapData.swift` | общий файл страны, файл коммун, файлы провинций, скачивание |
 | `Streets.swift` | улицы коммуны (VSTR) |
 | `Regions.swift` | области, «точка внутри», поездки по областям, контуры для карты |
-| `StreetCoverage.swift` | проценты улиц |
+| `StreetCoverage.swift` | проценты улиц и пройденные куски для карты |
 | `AreaStore.swift` | Places и Cities: все области, поездки по ним, мои города, порядок работы |
 | `Areas+Map.swift` | рамки и цвета областей |
 | `MapLibreView.swift` | карта MapLibre: свои слои поверх подложки, камера с отступом под панель |

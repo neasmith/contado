@@ -94,9 +94,15 @@ nonisolated enum StreetCoverage {
         let district: Int16     // номер квартала или −1
     }
 
-    /// Покрытие одной коммуны и её кварталов: номер области → итог.
+    /// Итог подсчёта по городу: проценты города и кварталов и пройденные куски улиц для карты.
+    nonisolated struct Result: Sendable {
+        let areas: [Int64: AreaCoverage]    // номер области → итог
+        let covered: [[GeoPoint]]           // пройденные куски: линии из точек
+    }
+
+    /// Покрытие одной коммуны и её кварталов.
     static func compute(comune: Region, districts: [Region],
-                        ways: [StreetWay], samples: [TrackSample]) -> [Int64: AreaCoverage] {
+                        ways: [StreetWay], samples: [TrackSample]) -> Result {
         let shape = RegionShape(rings: comune.rings)
         let districtShapes = districts.map { RegionShape(rings: $0.rings) }
 
@@ -249,7 +255,36 @@ nonisolated enum StreetCoverage {
         for (d, district) in districts.enumerated() {
             result[district.id] = districtResults[d]
         }
-        return result
+
+        // 5. Пройденные куски для карты. Соседние пройденные кусочки, у которых конец одного —
+        //    начало другого, склеиваем в одну линию; лишние точки на прямых убираем.
+        var lines: [[GeoPoint]] = []
+        var run: [GeoPoint] = []
+        var last: Piece?
+        func point(_ x: Double, _ y: Double) -> GeoPoint {
+            GeoPoint(latitude: y / ky + lat0, longitude: x / kx + lon0)
+        }
+        func finish() {
+            if run.count >= 2 { lines.append(LineSimplifier.simplify(run, tolerance: 1)) }
+            run = []
+        }
+        for (index, piece) in pieces.enumerated() {
+            guard covered[index] else {
+                finish()
+                last = nil
+                continue
+            }
+            if let previous = last, abs(previous.bx - piece.ax) < 0.01, abs(previous.by - piece.ay) < 0.01 {
+                run.append(point(piece.bx, piece.by))
+            } else {
+                finish()
+                run = [point(piece.ax, piece.ay), point(piece.bx, piece.by)]
+            }
+            last = piece
+        }
+        finish()
+
+        return Result(areas: result, covered: lines)
     }
 
     /// Расстояние от точки до кусочка (до ближайшей точки отрезка), м.
@@ -276,6 +311,36 @@ nonisolated struct CoverageCache: Codable, Sendable {
     let trackIDs: [String]
     let dataVersion: String
     let areas: [Int64: AreaCoverage]
+}
+
+/// Пройденные куски улиц одного города: Documents/Areas/covered-<номер>.json.
+/// Как и проценты, помнит, для каких поездок и каких данных посчитаны.
+nonisolated struct CoveredFile: Codable, Sendable {
+    let trackIDs: [String]
+    let dataVersion: String
+    let lines: [[GeoPoint]]
+
+    static func url(city: Int64) -> URL {
+        URL.documentsDirectory.appending(path: "Areas/covered-\(city).json")
+    }
+
+    static func load(city: Int64) -> CoveredFile? {
+        guard let data = try? Data(contentsOf: url(city: city)) else { return nil }
+        return try? JSONDecoder().decode(CoveredFile.self, from: data)
+    }
+
+    func save(city: Int64) {
+        let target = Self.url(city: city)
+        try? FileManager.default.createDirectory(at: target.deletingLastPathComponent(),
+                                                 withIntermediateDirectories: true)
+        try? JSONEncoder().encode(self).write(to: target, options: .atomic)
+    }
+
+    /// Есть ли свежий файл для этих поездок и этих данных.
+    static func isFresh(city: Int64, trackIDs: [String], dataVersion: String) -> Bool {
+        guard let file = load(city: city) else { return false }
+        return file.trackIDs == trackIDs && file.dataVersion == dataVersion
+    }
 }
 
 nonisolated enum CoverageFile {

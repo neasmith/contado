@@ -1,6 +1,13 @@
 import Foundation
 import Observation
 
+/// Улицы города для карты в Cities: все (серым) и пройденные куски (цветом).
+nonisolated struct CityStreets: Sendable {
+    let cityID: Int64
+    let all: [[GeoPoint]]
+    let covered: [[GeoPoint]]
+}
+
 /// Режимы Places и Cities.
 ///   Places — где ты был: все области Италии (страна → регионы → провинции → коммуны)
 ///            и сколько коммун ты посетил. Данные лёгкие и качаются сами.
@@ -66,6 +73,8 @@ import Observation
     }()
     /// Что открыто в Cities: город или его квартал. nil — список городов.
     var cityFocusID: Int64?
+    /// Улицы открытого в Cities города (nil — город не открыт или его файл ещё не скачан).
+    private(set) var cityStreets: CityStreets?
 
     // Справочники, чтобы не перебирать тысячи областей на каждом шаге.
     private var byID: [Int64: Region] = [:]
@@ -81,6 +90,7 @@ import Observation
 
     /// Вся работа идёт одной задачей, которая живёт сама по себе:
     /// переключение режимов её не прерывает.
+    @ObservationIgnored private var streetsTask: Task<Void, Never>?
     @ObservationIgnored private var pipeline: Task<Void, Never>?
     @ObservationIgnored private var pipelineIDs: [String] = []
     @ObservationIgnored private var tracks: [Track] = []
@@ -251,6 +261,42 @@ import Observation
         UserDefaults.standard.set(cities.map { Int($0) }, forKey: "myCities")
     }
 
+    /// Подготовить улицы для карты: все — из файла провинции, пройденные — из файла
+    /// пройденных кусков. Вызывается, когда в Cities открыли город или квартал.
+    /// force — перечитать, даже если этот город уже загружен (после нового подсчёта).
+    func loadStreets(for focus: Region?, force: Bool = false) {
+        guard let focus, let city = cityOf(focus) else {
+            streetsTask?.cancel()
+            cityStreets = nil
+            return
+        }
+        if !force, cityStreets?.cityID == city.id { return }
+        guard let owner = packageOwner(of: city), let file = indexByID[owner.id]?.package,
+              MapFiles.has(file) else {
+            cityStreets = nil
+            return
+        }
+        let cityID = city.id
+        streetsTask?.cancel()
+        streetsTask = Task {
+            let loaded = await Task.detached { () -> CityStreets? in
+                guard let package = MapPackage(url: MapFiles.url(file)),
+                      let ways = package.streets(comune: cityID) else { return nil }
+                // Все улицы — тонкой линией, поэтому упрощаем до 2 м: на глаз то же, а точек меньше.
+                let all: [[GeoPoint]] = ways.compactMap { way in
+                    let points = stride(from: 0, to: way.coords.count - 1, by: 2).map {
+                        GeoPoint(latitude: way.coords[$0], longitude: way.coords[$0 + 1])
+                    }
+                    return points.count >= 2 ? LineSimplifier.simplify(points, tolerance: 2) : nil
+                }
+                let covered = CoveredFile.load(city: cityID)?.lines ?? []
+                return CityStreets(cityID: cityID, all: all, covered: covered)
+            }.value
+            guard !Task.isCancelled else { return }
+            cityStreets = loaded
+        }
+    }
+
     /// Провинция (или регион без провинций), чей файл нужен этому городу.
     private func packageOwner(of comune: Region) -> Region? {
         var current: Region? = parent(of: comune)
@@ -366,7 +412,13 @@ import Observation
         var fresh: [Int64: AreaCoverage] = cache?.dataVersion == index.date && cache?.trackIDs == ids
             ? (cache?.areas ?? [:]) : [:]
         coverage = fresh
-        let todo = needed.filter { fresh[$0.city.id] == nil }
+        // Считаем заново, если нет процентов или нет свежего файла пройденных кусков.
+        let version = index.date
+        let cityIDs = needed.map { $0.city.id }
+        let freshCovered = await Task.detached { () -> Set<Int64> in
+            Set(cityIDs.filter { CoveredFile.isFresh(city: $0, trackIDs: ids, dataVersion: version) })
+        }.value
+        let todo = needed.filter { fresh[$0.city.id] == nil || !freshCovered.contains($0.city.id) }
         for (number, (city, _, file)) in todo.enumerated() {
             guard !Task.isCancelled else { return }
             status = .calculating(done: number, total: todo.count)
@@ -379,16 +431,24 @@ import Observation
                       let ways = package.streets(comune: outline.id) else { return nil }
                 let districts = full.filter { districtIDs.contains($0.id) }
                 let samples = TrackSamples.make(from: tracks, inside: exact)
-                return StreetCoverage.compute(comune: exact, districts: districts, ways: ways, samples: samples)
+                let computed = StreetCoverage.compute(comune: exact, districts: districts, ways: ways, samples: samples)
+                CoveredFile(trackIDs: ids, dataVersion: version, lines: computed.covered).save(city: outline.id)
+                return computed.areas
             }.value
             guard !Task.isCancelled else { return }
             if let result {
                 fresh.merge(result) { $1 }
                 coverage = fresh
+                // Город открыт на карте — показываем новые пройденные куски.
+                if cityStreets?.cityID == city.id || cityFocus.flatMap(cityOf)?.id == city.id {
+                    loadStreets(for: city, force: true)
+                }
             }
         }
         let snapshot = CoverageCache(trackIDs: ids, dataVersion: index.date, areas: fresh)
         await Task.detached { _ = try? CoverageFile.save(snapshot) }.value
+        // Город открыли, пока его файл ещё качался, — теперь улицы можно показать.
+        loadStreets(for: cityFocus)
 
         status = .ready
         print("Areas: ready in \(String(format: "%.1f", Date().timeIntervalSince(started))) s, "
