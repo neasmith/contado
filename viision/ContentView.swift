@@ -14,6 +14,7 @@ struct ContentView: View {
     @State private var camera: MapCameraTarget = .everything    // куда смотрит карта
     @State private var selectedID: String?                       // выбранная поездка или nil
     @State private var focusedSegment: Int?                      // кусок, выбранный в хронологии
+    @State private var ridesHere: [String]?                      // поездки под нажатием на карту
     @State private var panelHeight: PresentationDetent = .medium
 
     private let panelSmall: PresentationDetent = .height(110)
@@ -27,6 +28,7 @@ struct ContentView: View {
             .onChange(of: mode) {
                 selectedID = nil
                 focusedSegment = nil
+                ridesHere = nil
                 resetCamera()
             }
             // Выбрали другую область или город — камера летит туда.
@@ -76,7 +78,8 @@ struct ContentView: View {
                                         areasKey: areasKey(children),
                                         streets: mapStreets),
                         camera: camera,
-                        panel: mapPanel)
+                        panel: mapPanel,
+                        onTap: handleTap)
             .equatable()
     }
 
@@ -107,8 +110,9 @@ struct ContentView: View {
         Group {
             switch mode {
             case .activities:
-                ActivitiesPanel(selectedID: selectedID, focusedSegment: focusedSegment,
-                                onSelect: select, onBack: deselect, onFocus: focus)
+                ActivitiesPanel(selectedID: selectedID, focusedSegment: focusedSegment, ridesHere: ridesHere,
+                                onSelect: select, onBack: deselect, onFocus: focus,
+                                onCloseRidesHere: { ridesHere = nil })
             case .places:
                 PlacesPanel()
             case .cities:
@@ -200,6 +204,43 @@ struct ContentView: View {
         camera = .box(track.box)
     }
 
+    /// Нажали на карту. Activities — поездка под пальцем (одна — сразу открываем,
+    /// несколько — список «Rides here»). Places и Cities — часть области под пальцем.
+    private func handleTap(_ tap: MapTap) {
+        let latitude = tap.coordinate.latitude
+        let longitude = tap.coordinate.longitude
+        switch mode {
+        case .activities:
+            let found = store.tracks.filter { tap.trackIDs.contains($0.id) }
+            if found.count == 1, let track = found.first {
+                ridesHere = nil
+                select(track)
+            } else if found.count > 1 {
+                selectedID = nil
+                focusedSegment = nil
+                ridesHere = found.map(\.id)
+                if panelHeight == panelSmall { panelHeight = .medium }   // чтобы список было видно
+            }
+        case .places:
+            guard let focus = areas.placeFocus else { return }
+            let parts = areas.placeMapParts(of: focus)
+            if let part = areas.area(at: latitude, longitude, among: parts) {
+                areas.setPlaceFocus(part)
+            }
+        case .cities:
+            if let focus = areas.cityFocus {
+                // Открыт город или квартал — нажатие выбирает квартал этого города.
+                let city = areas.cityOf(focus) ?? focus
+                let districts = areas.children(of: city).filter { $0.level == 10 }
+                if let district = areas.area(at: latitude, longitude, among: districts) {
+                    areas.cityFocusID = district.id
+                }
+            } else if let city = areas.area(at: latitude, longitude, among: areas.cityRegions) {
+                areas.cityFocusID = city.id
+            }
+        }
+    }
+
     /// «Назад» из подробностей.
     private func deselect() {
         selectedID = nil
@@ -233,6 +274,7 @@ private struct MapLayer: View, Equatable {
     let scene: MapScene
     let camera: MapCameraTarget
     let panel: MapPanel
+    let onTap: (MapTap) -> Void
 
     /// Сравниваем только короткие признаки, а не тысячи точек.
     static func == (a: MapLayer, b: MapLayer) -> Bool {
@@ -240,7 +282,7 @@ private struct MapLayer: View, Equatable {
     }
 
     var body: some View {
-        MapLibreView(scene: scene, camera: camera, panel: panel)
+        MapLibreView(scene: scene, camera: camera, panel: panel, onTap: onTap)
             .ignoresSafeArea()
     }
 }

@@ -28,6 +28,12 @@ struct MapCameraTarget: Equatable {
     static func box(_ box: GeoBox) -> MapCameraTarget { MapCameraTarget(kind: .box(box)) }
 }
 
+/// Нажатие на карту: куда нажали и какие поездки проходят рядом.
+struct MapTap {
+    let coordinate: CLLocationCoordinate2D
+    let trackIDs: [String]
+}
+
 /// Высота панели снизу: от неё зависит, сколько места оставить камере.
 enum MapPanel: Equatable {
     case small, medium, large
@@ -67,6 +73,7 @@ struct MapLibreView: UIViewRepresentable {
     let scene: MapScene
     let camera: MapCameraTarget
     let panel: MapPanel
+    let onTap: (MapTap) -> Void
 
     static let styleURL = URL(string: "https://tiles.openfreemap.org/styles/positron")!
 
@@ -84,11 +91,23 @@ struct MapLibreView: UIViewRepresentable {
         view.compassViewMargins = CGPoint(x: 8, y: 56)
         // Пока поездки грузятся — вся Италия.
         view.setCenter(CLLocationCoordinate2D(latitude: 42.5, longitude: 12.5), zoomLevel: 4.5, animated: false)
+
+        // Одно нажатие — выбрать поездку или область. Ждём, не двойное ли это нажатие (оно приближает карту).
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(MapCoordinator.handleTap(_:)))
+        for recognizer in view.gestureRecognizers ?? [] {
+            if let other = recognizer as? UITapGestureRecognizer, other.numberOfTapsRequired == 2 {
+                tap.require(toFail: other)
+            }
+        }
+        view.addGestureRecognizer(tap)
+
         context.coordinator.mapView = view
+        context.coordinator.onTap = onTap
         return view
     }
 
     func updateUIView(_ view: MLNMapView, context: Context) {
+        context.coordinator.onTap = onTap
         context.coordinator.update(scene: scene, camera: camera, panel: panel)
     }
 }
@@ -97,6 +116,7 @@ struct MapLibreView: UIViewRepresentable {
 
 final class MapCoordinator: NSObject {
     weak var mapView: MLNMapView?
+    var onTap: ((MapTap) -> Void)?
 
     private var style: MLNStyle?
     private var scene: MapScene?
@@ -144,14 +164,14 @@ final class MapCoordinator: NSObject {
         let tracksChanged = drawnTracks != scene.tracksKey
         if tracksChanged {
             drawnTracks = scene.tracksKey
-            set(MapLayers.tracks, MapShapes.lines(scene.tracks.flatMap(\.mapPieces)), in: style)
+            set(MapLayers.tracks, MapShapes.lines(scene.tracks.map { (track: $0.id, pieces: $0.mapPieces) }), in: style)
         }
 
         let selected = scene.tracks.first { $0.id == scene.selectedID }
         let selection = scene.selectedID ?? ""
         if tracksChanged || drawnSelection != selection {
             drawnSelection = selection
-            set(MapLayers.selected, MapShapes.lines(selected?.mapPieces ?? []), in: style)
+            set(MapLayers.selected, MapShapes.lines(selected.map { [(track: $0.id, pieces: $0.mapPieces)] } ?? []), in: style)
             set(MapLayers.stops, MapShapes.stops(selected?.stops ?? []), in: style)
         }
 
@@ -160,7 +180,7 @@ final class MapCoordinator: NSObject {
             drawnFocused = focused
             let pieces = selected?.mapPieces.filter { $0.id == scene.focusedSegment } ?? []
             let stops = selected?.stops.filter { $0.id == scene.focusedSegment } ?? []
-            set(MapLayers.focused, MapShapes.lines(pieces), in: style)
+            set(MapLayers.focused, MapShapes.lines([(track: selection, pieces: pieces)]), in: style)
             set(MapLayers.stopFocus, MapShapes.stops(stops), in: style)
         }
 
@@ -195,6 +215,25 @@ final class MapCoordinator: NSObject {
 
     private func set(_ sourceID: String, _ shape: MLNShape, in style: MLNStyle) {
         (style.source(withIdentifier: sourceID) as? MLNShapeSource)?.shape = shape
+    }
+
+    // MARK: Нажатие
+
+    /// Какие поездки под пальцем: ищем линии треков в квадрате 44×44 точки вокруг нажатия.
+    @objc func handleTap(_ gesture: UITapGestureRecognizer) {
+        guard gesture.state == .ended, let mapView else { return }
+        let point = gesture.location(in: mapView)
+        let coordinate = mapView.convert(point, toCoordinateFrom: mapView)
+        let rect = CGRect(x: point.x - 22, y: point.y - 22, width: 44, height: 44)
+        let layers: Set<String> = ["\(MapLayers.tracks)-thick", "\(MapLayers.tracks)-thin",
+                                   "\(MapLayers.selected)-thick", "\(MapLayers.selected)-thin"]
+        var ids: [String] = []
+        for feature in mapView.visibleFeatures(in: rect, styleLayerIdentifiers: layers) {
+            if let id = feature.attribute(forKey: "track") as? String, !ids.contains(id) {
+                ids.append(id)
+            }
+        }
+        onTap?(MapTap(coordinate: coordinate, trackIDs: ids))
     }
 
     // MARK: Камера
@@ -477,19 +516,22 @@ enum MapShapes {
         return MLNShapeCollectionFeature(shapes: features)
     }
 
-    /// Куски поездок: у каждого цвет и «толщина» (обычный или тонкий).
-    static func lines(_ pieces: [MapPiece]) -> MLNShape {
+    /// Куски поездок: у каждого цвет, «толщина» (обычный или тонкий) и номер поездки —
+    /// по нему нажатие на карту узнаёт, что за поездка под пальцем.
+    static func lines(_ tracks: [(track: String, pieces: [MapPiece])]) -> MLNShape {
         var features: [MLNShape] = []
-        features.reserveCapacity(pieces.count)
-        for piece in pieces {
-            let coordinates = piece.coordinates
-            guard coordinates.count >= 2 else { continue }
-            let feature = MLNPolylineFeature(coordinates: coordinates, count: UInt(coordinates.count))
-            feature.attributes = [
-                "color": piece.kind.color.mapString(),
-                "stroke": piece.kind.isThinOnMap ? "thin" : "thick",
-            ]
-            features.append(feature)
+        for item in tracks {
+            for piece in item.pieces {
+                let coordinates = piece.coordinates
+                guard coordinates.count >= 2 else { continue }
+                let feature = MLNPolylineFeature(coordinates: coordinates, count: UInt(coordinates.count))
+                feature.attributes = [
+                    "color": piece.kind.color.mapString(),
+                    "stroke": piece.kind.isThinOnMap ? "thin" : "thick",
+                    "track": item.track,
+                ]
+                features.append(feature)
+            }
         }
         return MLNShapeCollectionFeature(shapes: features)
     }

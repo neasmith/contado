@@ -297,6 +297,21 @@ nonisolated struct CityStreets: Sendable {
         }
     }
 
+    /// Какая из областей под точкой (нажатие на карту). Проверяем по тем же контурам, что нарисованы.
+    /// Сначала грубо — по рамке вокруг контура, потом точно — внутри ли контура.
+    func area(at latitude: Double, _ longitude: Double, among areas: [Region]) -> Region? {
+        for area in areas {
+            guard let outline = outlines[area.id], !outline.rings.isEmpty else { continue }
+            guard let box = GeoBox(around: outline.rings.joined()),
+                  latitude >= box.minLatitude, latitude <= box.maxLatitude,
+                  longitude >= box.minLongitude, longitude <= box.maxLongitude else { continue }
+            if RegionShape(rings: outline.rings).contains(latitude: latitude, longitude: longitude) {
+                return area
+            }
+        }
+        return nil
+    }
+
     /// Провинция (или регион без провинций), чей файл нужен этому городу.
     private func packageOwner(of comune: Region) -> Region? {
         var current: Region? = parent(of: comune)

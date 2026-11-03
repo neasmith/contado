@@ -15,14 +15,18 @@ struct ActivitiesPanel: View {
 
     let selectedID: String?
     let focusedSegment: Int?
+    let ridesHere: [String]?          // поездки под нажатием на карту (nil — обычный список)
     let onSelect: (Track) -> Void     // нажали на поездку в списке
     let onBack: () -> Void            // «назад» из подробностей
     let onFocus: (Int) -> Void        // нажали на кусок в хронологии
+    let onCloseRidesHere: () -> Void  // «назад» из списка «Rides here»
 
     var body: some View {
         Group {
             if let track = store.tracks.first(where: { $0.id == selectedID }) {
                 TrackDetails(track: track, focusedSegment: focusedSegment, onBack: onBack, onFocus: onFocus)
+            } else if let ids = ridesHere {
+                ridesHereList(ids)
             } else {
                 activityList
             }
@@ -40,6 +44,39 @@ struct ActivitiesPanel: View {
         .sheet(isPresented: $showKomoot) {
             KomootSheet()
                 .environment(store)
+        }
+    }
+
+    /// Поездки, которые проходят там, куда нажали на карте. Новые сверху.
+    private func ridesHereList(_ ids: [String]) -> some View {
+        let rides = store.tracks.filter { ids.contains($0.id) }   // tracks уже от новых к старым
+        return VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                Button {
+                    onCloseRidesHere()
+                } label: {
+                    Label("All activities", systemImage: "chevron.left")
+                        .font(.subheadline)
+                }
+                Text("Rides here").font(.title2.bold())
+                Text("\(rides.count) \(rides.count == 1 ? "activity passes" : "activities pass") through this spot")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 20)
+            .padding(.bottom, 8)
+
+            List(rides) { track in
+                Button {
+                    onSelect(track)
+                } label: {
+                    TrackRow(track: track, name: store.name(of: track))
+                }
+                .buttonStyle(.plain)
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
         }
     }
 
