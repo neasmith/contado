@@ -30,13 +30,19 @@ struct ContentView: View {
                 focusedSegment = nil
                 resetCamera()
             }
-            // Выбрали другую область — камера летит к ней.
-            .onChange(of: areas.focus?.id) {
-                if mode == .streets { resetCamera() }
+            // Выбрали другую область или город — камера летит туда.
+            .onChange(of: areas.placeFocusID) {
+                if mode == .places { resetCamera() }
             }
-            // Скачали или удалили регион — у области мог появиться (или пропасть) контур.
-            .onChange(of: areas.downloaded) {
-                if mode == .streets { resetCamera() }
+            .onChange(of: areas.cityFocusID) {
+                if mode == .cities { resetCamera() }
+            }
+            .onChange(of: areas.cities) {
+                if mode == .cities { resetCamera() }
+            }
+            // Загрузились границы — у областей появились контуры.
+            .onChange(of: areas.outlines.count) {
+                if mode != .activities { resetCamera() }
             }
             // Загрузка или импорт закончились — показываем всё.
             .onChange(of: store.isBusy) {
@@ -66,6 +72,7 @@ struct ContentView: View {
                  focus: mapFocus,
                  areaChildren: mapChildren,
                  outlines: areas.outlines,
+                 style: areaStyle,
                  areasKey: areasKey)
             .equatable()
     }
@@ -77,7 +84,7 @@ struct ContentView: View {
             }
         }
         .pickerStyle(.segmented)
-        .frame(maxWidth: 280)
+        .frame(maxWidth: 320)
         .padding(.top, 8)
     }
 
@@ -87,8 +94,10 @@ struct ContentView: View {
             case .activities:
                 ActivitiesPanel(selectedID: selectedID, focusedSegment: focusedSegment,
                                 onSelect: select, onBack: deselect, onFocus: focus)
-            case .streets:
-                AreasPanel()
+            case .places:
+                PlacesPanel()
+            case .cities:
+                CitiesPanel()
             }
         }
         .environment(store)
@@ -99,20 +108,45 @@ struct ContentView: View {
         .interactiveDismissDisabled()
     }
 
-    /// Область на карте: только в режиме Streets.
+    /// Выбранная область на карте: в Places — открытая область, в Cities — открытый город.
     private var mapFocus: Region? {
-        mode == .streets ? areas.focus : nil
+        switch mode {
+        case .activities: return nil
+        case .places: return areas.placeFocus
+        case .cities: return areas.cityFocus
+        }
     }
 
+    /// Части на карте: в Places — части открытой области, в Cities — кварталы города
+    /// или, если город не открыт, все мои города.
     private var mapChildren: [Region] {
-        guard let area = mapFocus else { return [] }
-        return areas.children(of: area)
+        switch mode {
+        case .activities:
+            return []
+        case .places:
+            guard let focus = areas.placeFocus else { return [] }
+            return areas.placeChildren(of: focus)
+        case .cities:
+            guard let focus = areas.cityFocus else { return areas.cityRegions }
+            let city = areas.cityOf(focus) ?? focus
+            return areas.children(of: city).filter { $0.level == 10 }
+        }
+    }
+
+    /// Places: посещённые части — цветом. Cities: список городов — одним цветом,
+    /// кварталы открытого города — каждый своим.
+    private var areaStyle: AreaMapStyle {
+        switch mode {
+        case .activities: return .palette
+        case .places: return .visited(areas.visitedIDs(among: mapChildren))
+        case .cities: return areas.cityFocus == nil ? .visited(Set(areas.cities)) : .palette
+        }
     }
 
     /// Короткий «отпечаток» областей: изменился — значит, карту надо перерисовать.
     private var areasKey: String {
-        let regions = areas.downloaded.sorted().map { String($0) }.joined(separator: ",")
-        return "\(areas.outlines.count)-\(regions)"
+        let focusID = mapFocus?.id ?? 0
+        return "\(focusID)-\(mapChildren.count)-\(areas.outlines.count)-\(areas.visits.count)-\(areas.cities.count)"
     }
 
     private var selectedTrack: Track? {
@@ -124,13 +158,20 @@ struct ContentView: View {
         "\(store.tracks.count)-\(store.tracks.first?.id ?? "")-\(store.tracks.last?.id ?? "")"
     }
 
-    /// В Activities — все поездки разом, в Streets — выбранная область.
-    /// У коммуны нескачанного региона контура нет — тогда показываем область выше (провинцию).
+    /// В Activities — все поездки разом, в Places — открытая область,
+    /// в Cities — открытый город или все мои города.
     private func resetCamera() {
-        if mode == .streets {
-            if let focus = areas.focus, let target = areas.shaped(focus) { showRegion(target) }
-        } else {
+        switch mode {
+        case .activities:
             withAnimation { camera = .automatic }
+        case .places:
+            if let area = areas.placeFocus, let target = areas.shaped(area) { showRect(target.mapRect) }
+        case .cities:
+            if let area = areas.cityFocus, let target = areas.shaped(area) {
+                showRect(target.mapRect)
+            } else {
+                showRect(areas.cityRegions.mapRect)
+            }
         }
     }
 
@@ -162,9 +203,8 @@ struct ContentView: View {
         withAnimation { camera = .rect(abovePanel(track.mapRect(of: track.analysis.segments[index]))) }
     }
 
-    /// Подлёт к области (коммуне, кварталу, провинции).
-    private func showRegion(_ region: Region) {
-        let rect = region.mapRect
+    /// Подлёт к прямоугольнику: области, городу, всем моим городам.
+    private func showRect(_ rect: MKMapRect) {
         guard !rect.isNull else { return }
         withAnimation { camera = .rect(abovePanel(rect)) }
     }
@@ -189,12 +229,13 @@ private struct MapLayer: View, Equatable {
     let focus: Region?
     let areaChildren: [Region]
     let outlines: [Int64: AreaOutline]
+    let style: AreaMapStyle
     let areasKey: String
 
     /// Сравниваем только короткие признаки, а не тысячи точек.
     static func == (a: MapLayer, b: MapLayer) -> Bool {
         a.tracksKey == b.tracksKey && a.selectedID == b.selectedID && a.focusedSegment == b.focusedSegment
-            && a.mode == b.mode && a.focus?.id == b.focus?.id && a.areasKey == b.areasKey
+            && a.mode == b.mode && a.focus?.id == b.focus?.id && a.areasKey == b.areasKey && a.style == b.style
     }
 
     var body: some View {
@@ -205,9 +246,9 @@ private struct MapLayer: View, Equatable {
                         .stroke(color(of: piece, in: track), style: piece.kind.lineStyle(width: width(for: track)))
                 }
             }
-            // Режим Streets: выбранная область и её части поверх треков.
-            if let focus {
-                AreasMapContent(focus: focus, children: areaChildren, outlines: outlines)
+            // Places и Cities: выбранная область и её части поверх треков.
+            if mode != .activities {
+                AreasMapContent(focus: focus, children: areaChildren, outlines: outlines, style: style)
             }
             // Кусок, выбранный в хронологии: белая подложка и линия толще.
             ForEach(focusedPieces) { piece in
@@ -241,13 +282,13 @@ private struct MapLayer: View, Equatable {
     }
 
     private func color(of piece: MapPiece, in track: Track) -> Color {
-        if mode == .streets { return .gray.opacity(0.5) }                       // в Streets треки — фон
+        if mode != .activities { return .gray.opacity(0.5) }                    // в Places и Cities треки — фон
         if let selectedID, track.id != selectedID { return .gray.opacity(0.4) }   // выбрана другая поездка
         return piece.kind.color
     }
 
     private func width(for track: Track) -> CGFloat {
-        if mode == .streets { return 2 }
+        if mode != .activities { return 2 }
         return track.id == selectedID ? 5 : 3
     }
 }
@@ -266,16 +307,17 @@ private struct StopDot: View {
     }
 }
 
-/// Режимы карты. Heatmap добавим на шаге 6.
+/// Режимы карты. Heatmap добавим позже.
 enum MapMode: CaseIterable, Identifiable {
-    case activities, streets
+    case activities, places, cities
 
     var id: Self { self }
 
     var title: String {
         switch self {
         case .activities: return "Activities"
-        case .streets: return "Streets"
+        case .places: return "Places"
+        case .cities: return "Cities"
         }
     }
 }

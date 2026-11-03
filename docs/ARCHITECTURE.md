@@ -9,7 +9,7 @@
 | Приложение | репозиторий `neasmith/viision` (закрытый), проект Xcode `~/viision` | всё, что на iPhone |
 | Данные карты | репозиторий `neasmith/viision-data` (открытый) | скрипт `build_country.py` и расписание `.github/workflows/build.yml` |
 | Сборка данных | GitHub Actions в `viision-data` | раз в месяц (и по кнопке Run workflow) собирает файлы карты |
-| Готовые файлы карты | `viision-data` → Releases → выпуск `italy` | `it-index.json` и `region-<номер>.vpkg`; приложение качает их отсюда |
+| Готовые файлы карты | `viision-data` → Releases → выпуск `italy` | `it-index.json`, `it-comuni.vpkg`, `province-<номер>.vpkg`; приложение качает их отсюда |
 | Источник карты | OpenStreetMap через Geofabrik (`italy-latest.osm.pbf`) | улицы и границы |
 | Источник поездок | Komoot / Strava → файлы GPX | импорт в приложение через «Файлы» |
 | Карта на экране | MapKit (Apple) | позже — MapLibre |
@@ -27,10 +27,12 @@ Komoot / Strava ──GPX──▶ iPhone: Documents/Tracks ──▶ анали
 OpenStreetMap ─▶ Geofabrik ─▶ GitHub Actions: osmium tags-filter + build_country.py
                                    │
                                    ▼
-                     Releases «italy»: it-index.json, region-*.vpkg
-                                   │  (общий файл — сам, регионы — по кнопке)
+                     Releases «italy»: it-index.json, it-comuni.vpkg, province-*.vpkg
+                                   │  (общий файл и границы коммун — сами при первом запуске,
+                                   │   файл провинции — сам, когда её город добавили в «Мои города»)
                                    ▼
-                     iPhone: Documents/Maps ─▶ проценты улиц (StreetCoverage) ─▶ Documents/Areas/coverage.json
+                     iPhone: Documents/Maps ─▶ Places: поездки по областям (RegionVisits)
+                                            └▶ Cities: проценты улиц (StreetCoverage) ─▶ Documents/Areas/coverage.json
 
 Код: Xcode ─commit/push─▶ GitHub viision ─▶ Claude читает и присылает файлы целиком
 ```
@@ -42,10 +44,14 @@ OpenStreetMap ─▶ Geofabrik ─▶ GitHub Actions: osmium tags-filter + build
 | `Tracks/*.gpx` | копии импортированных поездок — первоисточник | импорт |
 | `names.json` | названия поездок (авто и свои) | приложение |
 | `Maps/it-index.json` | общий файл Италии | GitHub, ~2,3 МБ |
-| `Maps/region-<номер>.vpkg` | скачанные регионы | GitHub, 3–42 МБ каждый |
+| `Maps/it-comuni.vpkg` | упрощённые границы всех коммун (для Places) | GitHub, ~3 МБ |
+| `Maps/province-<номер>.vpkg` | провинции моих городов: точные границы и улицы | GitHub, несколько МБ каждая |
 | `Areas/coverage.json` | посчитанные проценты (для каких поездок и какой версии данных) | приложение |
 
-Настройки (UserDefaults): `areaFocusID` — выбранная область в режиме Streets.
+Лишнее в `Maps` (провинции убранных городов, старые `region-*.vpkg`) приложение удаляет само.
+
+Настройки (UserDefaults): `myCities` — мои города, `citiesInitialized` — город с больше всего поездок
+уже добавлен при первом запуске, `placeFocusID` — что открыто в Places.
 
 ## Форматы файлов карты
 
@@ -53,9 +59,11 @@ OpenStreetMap ─▶ Geofabrik ─▶ GitHub Actions: osmium tags-filter + build
 
 - `it-index.json` — все области: страна (2), регионы (4), провинции (6), коммуны (8), кварталы (10).
   У каждой: номер OSM, название, родитель, длина улиц в метрах, число улиц с названием.
-  У страны, регионов и провинций — упрощённый контур (~200 м). У регионов — имя и размер файла.
-- `region-<номер>.vpkg` — «VPKG»: оглавление и сжатые (DEFLATE) записи:
-  - вид 0 — границы коммун и кварталов региона (формат «VARE»);
+  У страны, регионов и провинций — упрощённый контур (~200 м). У провинций (у Валле-д'Аосты — у региона,
+  там провинций нет) — имя и размер файла провинции. Версия 2: ещё `comuniFile` и `comuniFileSize`.
+- `it-comuni.vpkg` — «VPKG» с одной записью вида 0: границы всех коммун, упрощённые до ~50 м.
+- `province-<номер>.vpkg` — «VPKG»: оглавление и сжатые (DEFLATE) записи:
+  - вид 0 — точные границы коммун и кварталов провинции (формат «VARE»);
   - вид 1 — улицы одной коммуны (формат «VSTR» версии 2).
 - «VSTR» — названия улиц и линии: номер OSM, название, тип дороги, точки
   (в версии 2 — разницей от предыдущей точки). Читает `StreetsCodec` (Streets.swift).
@@ -68,7 +76,7 @@ OpenStreetMap ─▶ Geofabrik ─▶ GitHub Actions: osmium tags-filter + build
 
 | Файл | Что внутри |
 |---|---|
-| `viisionApp.swift`, `ContentView.swift` | запуск; карта, переключатель режимов, панель снизу |
+| `viisionApp.swift`, `ContentView.swift` | запуск; карта, переключатель режимов (Activities / Places / Cities), панель снизу |
 | `Track.swift`, `GPXReader.swift` | точка, поездка, чтение GPX |
 | `TrackAnalyzer.swift` | велосипед / пешком / транспорт / метро / остановки / без GPS |
 | `LineSimplifier.swift` | упрощение линий (Дуглас — Пекер) |
@@ -76,13 +84,14 @@ OpenStreetMap ─▶ Geofabrik ─▶ GitHub Actions: osmium tags-filter + build
 | `TrackNames.swift` | автоназвания и переименование |
 | `Track+Map.swift` | всё про карту Apple для поездок |
 | `ActivitiesPanel.swift`, `TrackDetails.swift` | режим Activities: список и подробности поездки |
-| `MapData.swift` | общий файл страны, файлы регионов, скачивание |
+| `MapData.swift` | общий файл страны, файл коммун, файлы провинций, скачивание |
 | `Streets.swift` | улицы коммуны (VSTR) |
 | `Regions.swift` | области, «точка внутри», поездки по областям, контуры для карты |
 | `StreetCoverage.swift` | проценты улиц |
-| `AreaStore.swift` | режим Streets: всё вместе, порядок работы |
+| `AreaStore.swift` | Places и Cities: все области, поездки по ним, мои города, порядок работы |
 | `Areas+Map.swift` | всё про карту Apple для областей |
-| `AreasPanel.swift` | режим Streets: панель |
+| `PlacesPanel.swift` | режим Places: посещённые коммуны по областям; общая строка состояния |
+| `CitiesPanel.swift` | режим Cities: мои города, проценты улиц, кварталы, добавление города |
 
 Engine (всё без экранов) помечено `nonisolated` и работает в фоне.
 MapKit — только в `ContentView`, `Track+Map`, `Areas+Map`, `TrackNames`: при смене карт переписываются они.
@@ -96,7 +105,8 @@ MapKit — только в `ContentView`, `Track+Map`, `Areas+Map`, `TrackNames`
 
 ## Чего пока нет
 
-- Обновление уже скачанных регионов, когда на GitHub появились новые данные.
+- Обновление уже скачанных файлов, когда на GitHub появились новые данные (телефон держит
+  первую скачанную версию).
 - Другие страны (тот же скрипт, другой файл Geofabrik и код страны).
 - MapLibre и свой источник карты.
 - Распространение кроме Xcode (TestFlight / App Store — платный аккаунт разработчика).

@@ -1,9 +1,11 @@
 import MapKit
 import SwiftUI
 
-/// Цвета частей области. Красного нет — он у контура выбранной области.
+/// Цвета областей. Красного нет — он у контура выбранной области.
 enum AreaPalette {
     static let colors: [Color] = [.yellow, .green, .cyan, .pink, .mint, .orange, .purple, .teal, .indigo, .brown]
+    /// Посещённые места в Places и мои города в Cities.
+    static let visited = Color.orange
 
     static func color(_ index: Int) -> Color { colors[index % colors.count] }
 }
@@ -35,21 +37,58 @@ extension Region {
     }
 }
 
-/// Слой карты в режиме Streets: выбранная область (красный контур)
-/// и её части (цветная заливка, свои границы, подписи).
+extension Array where Element == Region {
+    /// Общий прямоугольник нескольких областей (например, всех моих городов).
+    var mapRect: MKMapRect {
+        reduce(MKMapRect.null) { result, region in
+            let rect = region.mapRect
+            return rect.isNull ? result : result.union(rect)
+        }
+    }
+}
+
+/// Как раскрашивать части области на карте.
+enum AreaMapStyle: Equatable {
+    /// Places: посещённые — цветом, остальные — тонкой серой линией.
+    case visited(Set<Int64>)
+    /// Cities: у каждой части свой цвет.
+    case palette
+}
+
+/// Слой карты для Places и Cities: выбранная область (красный контур)
+/// и её части (заливка, свои границы, подписи).
 struct AreasMapContent: MapContent {
-    let focus: Region
+    let focus: Region?
     let children: [Region]
     let outlines: [Int64: AreaOutline]
+    let style: AreaMapStyle
+
+    /// Скруглённые углы: на острых изгибах берега обычные углы вытягиваются в длинные шипы.
+    private func line(_ width: CGFloat) -> StrokeStyle {
+        StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round)
+    }
+
+    private func fill(_ index: Int, _ child: Region) -> Color {
+        switch style {
+        case .visited(let ids): return ids.contains(child.id) ? AreaPalette.visited.opacity(0.3) : .clear
+        case .palette: return AreaPalette.color(index).opacity(0.15)
+        }
+    }
+
+    private func border(_ index: Int, _ child: Region) -> Color {
+        switch style {
+        case .visited(let ids): return ids.contains(child.id) ? AreaPalette.visited : .gray.opacity(0.5)
+        case .palette: return AreaPalette.color(index)
+        }
+    }
 
     var body: some MapContent {
         ForEach(Array(children.enumerated()), id: \.element.id) { index, child in
             if let outline = outlines[child.id] {
                 ForEach(outline.rings.indices, id: \.self) { ring in
                     MapPolygon(coordinates: outline.coordinates(ring))
-                        .foregroundStyle(AreaPalette.color(index).opacity(0.15))
-                        // Скруглённые углы: на острых изгибах берега обычные углы вытягиваются в длинные шипы.
-                        .stroke(AreaPalette.color(index), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+                        .foregroundStyle(fill(index, child))
+                        .stroke(border(index, child), style: line(1.5))
                 }
                 // 55 подписей коммун на всю провинцию налезут друг на друга — там их не ставим.
                 // 20 регионов Италии ещё читаются.
@@ -64,10 +103,10 @@ struct AreasMapContent: MapContent {
                 }
             }
         }
-        if let outline = outlines[focus.id] {
+        if let focus, let outline = outlines[focus.id] {
             ForEach(outline.rings.indices, id: \.self) { ring in
                 MapPolyline(coordinates: outline.coordinates(ring))
-                    .stroke(.red, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+                    .stroke(.red, style: line(3))
             }
         }
     }
