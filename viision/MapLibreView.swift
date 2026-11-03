@@ -3,7 +3,8 @@
 //  viision
 //
 //  Карта MapLibre внутри SwiftUI. Подложка — стиль Positron от OpenFreeMap
-//  (бесплатно, без ключа). Всё наше — свои слои поверх подложки:
+//  (бесплатно, без ключа), поверх неё — тени рельефа из открытых данных высот
+//  (AWS Terrain Tiles, тоже без ключа). Всё наше — свои слои поверх подложки:
 //  поездки, выбранная поездка, кусок из хронологии, остановки, области.
 //  Слои создаются один раз; при изменениях меняются только их данные и цвета.
 //
@@ -224,7 +225,7 @@ extension MapCoordinator: MLNMapViewDelegate {
 // MARK: - Слои
 
 /// Наши источники данных и слои на карте. Снизу вверх:
-/// заливка областей → все поездки → границы областей → контур выбранной области →
+/// (вода и леса подложки) → тени рельефа → (реки, дома, дороги подложки) → заливка областей → все поездки → границы областей → контур выбранной области →
 /// выбранная поездка → кусок из хронологии → (подписи подложки) → подписи областей → остановки.
 enum MapLayers {
     static let tracks = "v-tracks"
@@ -236,6 +237,12 @@ enum MapLayers {
     static let areaLine = "v-area-line"
     static let areaFocus = "v-area-focus"
     static let areaLabels = "v-area-labels"
+    static let relief = "v-relief"
+
+    /// Высоты: открытый набор AWS Terrain Tiles (формат Terrarium), до 15-го приближения.
+    private static let reliefTiles = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
+    private static let reliefAttribution =
+        "<a href=\"https://github.com/tilezen/joerd/blob/master/docs/attribution.md\">Terrain: Mapzen and its sources</a>"
 
     /// Цвет берётся из данных: у каждой линии и области он записан строкой.
     private static let colorFromData: NSExpression = {
@@ -244,6 +251,8 @@ enum MapLayers {
     }()
 
     static func add(to style: MLNStyle) {
+        addRelief(to: style)
+
         var sources: [String: MLNShapeSource] = [:]
         for id in [tracks, selected, focused, stops, stopFocus, areaFill, areaLine, areaFocus, areaLabels] {
             if let old = style.source(withIdentifier: id) as? MLNShapeSource {
@@ -334,6 +343,39 @@ enum MapLayers {
             layer.circleStrokeColor = NSExpression(forConstantValue: UIColor.black.withAlphaComponent(0.7))
             layer.circleStrokeWidth = NSExpression(forConstantValue: 2)
             addOnTop(layer)
+        }
+    }
+
+    /// Тени склонов. Лёгкие, чтобы не спорили с треками: видно, где начинаются холмы.
+    /// Кладём над водой и лесами подложки, но под реками, домами и дорогами.
+    private static func addRelief(to style: MLNStyle) {
+        guard style.layer(withIdentifier: relief) == nil else { return }
+        let sourceID = "\(relief)-dem"
+        let source: MLNSource
+        if let old = style.source(withIdentifier: sourceID) {
+            source = old
+        } else {
+            let options: [MLNTileSourceOption: Any] = [
+                .tileSize: 256,
+                .maximumZoomLevel: 15,
+                .demEncoding: MLNDEMEncoding.terrarium.rawValue,
+                .attributionHTMLString: reliefAttribution,
+            ]
+            let dem = MLNRasterDEMSource(identifier: sourceID, tileURLTemplates: [reliefTiles], options: options)
+            style.addSource(dem)
+            source = dem
+        }
+        let layer = MLNHillshadeStyleLayer(identifier: relief, source: source)
+        layer.hillshadeExaggeration = NSExpression(forConstantValue: 0.35)
+        layer.hillshadeShadowColor = NSExpression(forConstantValue: UIColor(white: 0.2, alpha: 0.35))
+        layer.hillshadeHighlightColor = NSExpression(forConstantValue: UIColor(white: 1, alpha: 0.25))
+        layer.hillshadeAccentColor = NSExpression(forConstantValue: UIColor(white: 0.3, alpha: 0.15))
+        if let firstLine = style.layers.first(where: { $0 is MLNLineStyleLayer }) {
+            style.insertLayer(layer, below: firstLine)
+        } else if let firstLabel = style.layers.first(where: { $0 is MLNSymbolStyleLayer }) {
+            style.insertLayer(layer, below: firstLabel)
+        } else {
+            style.addLayer(layer)
         }
     }
 
