@@ -213,7 +213,7 @@ final class MapCoordinator: NSObject {
     }
 }
 
-extension MapCoordinator: @preconcurrency MLNMapViewDelegate {
+extension MapCoordinator: MLNMapViewDelegate {
     /// Подложка загрузилась — можно добавлять свои слои.
     @objc(mapView:didFinishLoadingStyle:)
     func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
