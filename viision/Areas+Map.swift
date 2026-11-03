@@ -1,5 +1,5 @@
-import MapKit
 import SwiftUI
+import CoreLocation
 
 /// Цвета областей. Красного нет — он у контура выбранной области.
 enum AreaPalette {
@@ -21,30 +21,16 @@ extension AreaOutline {
 }
 
 extension Region {
-    /// Прямоугольник вокруг области с небольшим запасом — для подлёта камеры.
-    /// У области без контура — пустой (.null).
-    var mapRect: MKMapRect {
-        guard hasShape else { return .null }
-        let all = rings.joined()
-        let lats = all.map(\.latitude)
-        let lons = all.map(\.longitude)
-        let topLeft = MKMapPoint(CLLocationCoordinate2D(latitude: lats.max() ?? 0, longitude: lons.min() ?? 0))
-        let bottomRight = MKMapPoint(CLLocationCoordinate2D(latitude: lats.min() ?? 0, longitude: lons.max() ?? 0))
-        let rect = MKMapRect(x: topLeft.x, y: topLeft.y,
-                             width: bottomRight.x - topLeft.x, height: bottomRight.y - topLeft.y)
-        let pad = max(rect.width, rect.height) * 0.1
-        return rect.insetBy(dx: -pad, dy: -pad)
+    /// Рамка вокруг области с небольшим запасом — для подлёта камеры.
+    /// У области без контура рамки нет.
+    var box: GeoBox? {
+        GeoBox(around: rings.joined())?.padded(fraction: 0.05, meters: 0)
     }
 }
 
 extension Array where Element == Region {
-    /// Общий прямоугольник нескольких областей (например, всех моих городов).
-    var mapRect: MKMapRect {
-        reduce(MKMapRect.null) { result, region in
-            let rect = region.mapRect
-            return rect.isNull ? result : result.union(rect)
-        }
-    }
+    /// Общая рамка нескольких областей (например, всех моих городов).
+    var box: GeoBox? { GeoBox.combined(compactMap(\.box)) }
 }
 
 /// Как раскрашивать части области на карте.
@@ -55,59 +41,22 @@ enum AreaMapStyle: Equatable {
     case palette
 }
 
-/// Слой карты для Places и Cities: выбранная область (красный контур)
-/// и её части (заливка, свои границы, подписи).
-struct AreasMapContent: MapContent {
-    let focus: Region?
-    let children: [Region]
-    let outlines: [Int64: AreaOutline]
-    let style: AreaMapStyle
+/// Цвета одной части области на карте.
+struct AreaLook {
+    let fill: Color
+    let fillOpacity: Double     // 0 — без заливки
+    let border: Color
+    let borderOpacity: Double
 
-    /// Скруглённые углы: на острых изгибах берега обычные углы вытягиваются в длинные шипы.
-    private func line(_ width: CGFloat) -> StrokeStyle {
-        StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round)
-    }
-
-    private func fill(_ index: Int, _ child: Region) -> Color {
+    static func of(_ child: Region, index: Int, style: AreaMapStyle) -> AreaLook {
         switch style {
-        case .visited(let ids): return ids.contains(child.id) ? AreaPalette.visited.opacity(0.3) : .clear
-        case .palette: return AreaPalette.color(index).opacity(0.15)
-        }
-    }
-
-    private func border(_ index: Int, _ child: Region) -> Color {
-        switch style {
-        case .visited(let ids): return ids.contains(child.id) ? AreaPalette.visited : .gray.opacity(0.5)
-        case .palette: return AreaPalette.color(index)
-        }
-    }
-
-    var body: some MapContent {
-        ForEach(Array(children.enumerated()), id: \.element.id) { index, child in
-            if let outline = outlines[child.id] {
-                ForEach(outline.rings.indices, id: \.self) { ring in
-                    MapPolygon(coordinates: outline.coordinates(ring))
-                        .foregroundStyle(fill(index, child))
-                        .stroke(border(index, child), style: line(1.5))
-                }
-                // 55 подписей коммун на всю провинцию налезут друг на друга — там их не ставим.
-                // 20 регионов Италии ещё читаются.
-                if children.count <= 25 {
-                    Annotation("", coordinate: outline.labelCoordinate, anchor: .center) {
-                        Text(child.name)
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(.thinMaterial, in: Capsule())
-                    }
-                }
-            }
-        }
-        if let focus, let outline = outlines[focus.id] {
-            ForEach(outline.rings.indices, id: \.self) { ring in
-                MapPolyline(coordinates: outline.coordinates(ring))
-                    .stroke(.red, style: line(3))
-            }
+        case .visited(let ids):
+            return ids.contains(child.id)
+                ? AreaLook(fill: AreaPalette.visited, fillOpacity: 0.3, border: AreaPalette.visited, borderOpacity: 1)
+                : AreaLook(fill: .clear, fillOpacity: 0, border: .gray, borderOpacity: 0.5)
+        case .palette:
+            let color = AreaPalette.color(index)
+            return AreaLook(fill: color, fillOpacity: 0.15, border: color, borderOpacity: 1)
         }
     }
 }

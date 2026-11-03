@@ -6,6 +6,10 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		B1A7E0C030953CD400A1B001 /* MapLibre in Frameworks */ = {isa = PBXBuildFile; productRef = B1A7E0C030953CD400A1B002 /* MapLibre */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXFileReference section */
 		A895B0C830953CD4008B6273 /* viision.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = viision.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -23,6 +27,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B1A7E0C030953CD400A1B001 /* MapLibre in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -65,6 +70,7 @@
 			);
 			name = viision;
 			packageProductDependencies = (
+				B1A7E0C030953CD400A1B002 /* MapLibre */,
 			);
 			productName = viision;
 			productReference = A895B0C830953CD4008B6273 /* viision.app */;
@@ -94,6 +100,9 @@
 			);
 			mainGroup = A895B0BF30953CD4008B6273;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				B1A7E0C030953CD400A1B003 /* XCRemoteSwiftPackageReference "maplibre-gl-native-distribution" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = A895B0C930953CD4008B6273 /* Products */;
 			projectDirPath = "";
@@ -330,6 +339,25 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		B1A7E0C030953CD400A1B003 /* XCRemoteSwiftPackageReference "maplibre-gl-native-distribution" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/maplibre/maplibre-gl-native-distribution";
+			requirement = {
+				kind = upToNextMinorVersion;
+				minimumVersion = 6.31.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		B1A7E0C030953CD400A1B002 /* MapLibre */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = B1A7E0C030953CD400A1B003 /* XCRemoteSwiftPackageReference "maplibre-gl-native-distribution" */;
+			productName = MapLibre;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = A895B0C030953CD4008B6273 /* Project object */;
 }

@@ -12,7 +12,7 @@
 | Готовые файлы карты | `viision-data` → Releases → выпуск `italy` | `it-index.json`, `it-comuni.vpkg`, `province-<номер>.vpkg`; приложение качает их отсюда |
 | Источник карты | OpenStreetMap через Geofabrik (`italy-latest.osm.pbf`) | улицы и границы |
 | Источник поездок | Komoot / Strava → файлы GPX | импорт в приложение через «Файлы» |
-| Карта на экране | MapKit (Apple) | позже — MapLibre |
+| Карта на экране | MapLibre Native (пакет `maplibre-gl-native-distribution` 6.31) | подложка — стиль Positron от OpenFreeMap: бесплатно, без ключа |
 | Названия городов | геокодер Apple (MKReverseGeocodingRequest) | автоназвания поездок |
 | Заметки | проект Claude «Exploring the city phone app» → `claude/engine-notes.md` | правила анализа, эталонные цифры, решения, план |
 
@@ -82,19 +82,21 @@ OpenStreetMap ─▶ Geofabrik ─▶ GitHub Actions: osmium tags-filter + build
 | `LineSimplifier.swift` | упрощение линий (Дуглас — Пекер) |
 | `TrackStore.swift` | список поездок, импорт, удаление |
 | `TrackNames.swift` | автоназвания и переименование |
-| `Track+Map.swift` | всё про карту Apple для поездок |
+| `Track+Map.swift` | рамки для камеры (`GeoBox`), цвета и толщина линий поездок |
 | `ActivitiesPanel.swift`, `TrackDetails.swift` | режим Activities: список и подробности поездки |
 | `MapData.swift` | общий файл страны, файл коммун, файлы провинций, скачивание |
 | `Streets.swift` | улицы коммуны (VSTR) |
 | `Regions.swift` | области, «точка внутри», поездки по областям, контуры для карты |
 | `StreetCoverage.swift` | проценты улиц |
 | `AreaStore.swift` | Places и Cities: все области, поездки по ним, мои города, порядок работы |
-| `Areas+Map.swift` | всё про карту Apple для областей |
+| `Areas+Map.swift` | рамки и цвета областей |
+| `MapLibreView.swift` | карта MapLibre: свои слои поверх подложки, камера с отступом под панель |
 | `PlacesPanel.swift` | режим Places: посещённые коммуны по областям; общая строка состояния |
 | `CitiesPanel.swift` | режим Cities: мои города, проценты улиц, кварталы, добавление города |
 
 Engine (всё без экранов) помечено `nonisolated` и работает в фоне.
-MapKit — только в `ContentView`, `Track+Map`, `Areas+Map`, `TrackNames`: при смене карт переписываются они.
+MapLibre — только в `MapLibreView`. Слои создаются один раз, когда загрузилась подложка; дальше меняются только их данные
+и цвета (по коротким ключам, тысячи точек не сравниваются). MapKit остался только в `TrackNames` — для геокодера Apple.
 
 ## Как работаем
 
@@ -108,6 +110,6 @@ MapKit — только в `ContentView`, `Track+Map`, `Areas+Map`, `TrackNames`
 - Обновление уже скачанных файлов, когда на GitHub появились новые данные (телефон держит
   первую скачанную версию).
 - Другие страны (тот же скрипт, другой файл Geofabrik и код страны).
-- MapLibre и свой источник карты.
+- Свой стиль подложки (дизайн), работа без интернета.
 - Распространение кроме Xcode (TestFlight / App Store — платный аккаунт разработчика).
 - Резервная копия поездок и названий.

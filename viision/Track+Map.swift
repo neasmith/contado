@@ -2,11 +2,72 @@
 //  Track+Map.swift
 //  viision
 //
-//  Всё, что нужно карте: координаты, рамки для камеры, цвета и стиль линий.
+//  Всё, что нужно карте от поездок: координаты, рамки для камеры, цвета и толщина линий.
 //
 
 import SwiftUI
-import MapKit
+import UIKit
+import CoreLocation
+
+// MARK: - Рамка для камеры
+
+/// Прямоугольник на карте в градусах: вокруг поездки, куска, области.
+nonisolated struct GeoBox: Equatable, Sendable {
+    var minLatitude: Double
+    var maxLatitude: Double
+    var minLongitude: Double
+    var maxLongitude: Double
+
+    /// Рамка вокруг точек. Нет точек — нет рамки.
+    init?<S: Sequence>(around points: S) where S.Element: LatLon {
+        var iterator = points.makeIterator()
+        guard let first = iterator.next() else { return nil }
+        minLatitude = first.latitude
+        maxLatitude = first.latitude
+        minLongitude = first.longitude
+        maxLongitude = first.longitude
+        while let p = iterator.next() {
+            minLatitude = min(minLatitude, p.latitude)
+            maxLatitude = max(maxLatitude, p.latitude)
+            minLongitude = min(minLongitude, p.longitude)
+            maxLongitude = max(maxLongitude, p.longitude)
+        }
+    }
+
+    /// Общая рамка двух рамок.
+    func union(_ other: GeoBox) -> GeoBox {
+        var box = self
+        box.minLatitude = min(minLatitude, other.minLatitude)
+        box.maxLatitude = max(maxLatitude, other.maxLatitude)
+        box.minLongitude = min(minLongitude, other.minLongitude)
+        box.maxLongitude = max(maxLongitude, other.maxLongitude)
+        return box
+    }
+
+    /// С запасом по краям: доля размера плюс сколько-то метров,
+    /// чтобы короткий кусок не оказался «в упор».
+    func padded(fraction: Double, meters: Double) -> GeoBox {
+        let metersPerDegree = 111_320.0
+        let latPad = (maxLatitude - minLatitude) * fraction + meters / metersPerDegree
+        let lonScale = max(0.1, cos((minLatitude + maxLatitude) / 2 * .pi / 180))
+        let lonPad = (maxLongitude - minLongitude) * fraction + meters / (metersPerDegree * lonScale)
+        var box = self
+        box.minLatitude -= latPad
+        box.maxLatitude += latPad
+        box.minLongitude -= lonPad
+        box.maxLongitude += lonPad
+        return box
+    }
+
+    /// Общая рамка нескольких рамок (например, всех поездок).
+    static func combined(_ boxes: [GeoBox]) -> GeoBox? {
+        guard var result = boxes.first else { return nil }
+        for box in boxes.dropFirst() { result = result.union(box) }
+        return result
+    }
+}
+
+// MARK: - Поездки
 
 extension MapPiece {
     /// Точки куска в виде, который понимает карта.
@@ -23,24 +84,21 @@ extension StopPoint {
 
 extension Track {
     /// Рамка всей поездки.
-    var mapRect: MKMapRect { Self.rect(around: points[...]) }
+    var box: GeoBox { Self.box(around: points[...]) }
 
     /// Рамка одного куска.
-    func mapRect(of segment: Segment) -> MKMapRect {
-        Self.rect(around: points[segment.startIndex...segment.endIndex])
+    func box(of segment: Segment) -> GeoBox {
+        Self.box(around: points[segment.startIndex...segment.endIndex])
     }
 
-    /// Прямоугольник вокруг точек, с запасом по краям.
-    private static func rect(around points: ArraySlice<TrackPoint>) -> MKMapRect {
-        var rect = MKMapRect.null
-        for point in points {
-            let p = MKMapPoint(CLLocationCoordinate2D(latitude: point.latitude, longitude: point.longitude))
-            rect = rect.union(MKMapRect(x: p.x, y: p.y, width: 0, height: 0))
-        }
-        let padding = max(rect.width, rect.height) * 0.15 + 2000   // +2000 ≈ 300 м, чтобы короткий кусок не был «в упор»
-        return rect.insetBy(dx: -padding, dy: -padding)
+    private static func box(around points: ArraySlice<TrackPoint>) -> GeoBox {
+        let box = GeoBox(around: points)
+            ?? GeoBox(around: [GeoPoint(latitude: 0, longitude: 0)])!
+        return box.padded(fraction: 0.05, meters: 150)
     }
 }
+
+// MARK: - Цвета и линии
 
 extension SegmentKind {
     var color: Color {
@@ -53,14 +111,18 @@ extension SegmentKind {
         }
     }
 
-    /// Там, где GPS не было и линия просто соединяет два конца, — тонкая линия без пунктира:
-    /// издалека она почти исчезает и не превращается в «бусины».
-    func lineStyle(width: CGFloat) -> StrokeStyle {
-        switch self {
-        case .transit, .gap:
-            StrokeStyle(lineWidth: max(1.5, width * 0.4), lineCap: .butt, lineJoin: .round)
-        default:
-            StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round)
-        }
+    /// Там, где GPS не было и линия просто соединяет два конца, — тонкая линия:
+    /// издалека она почти исчезает и не спорит с настоящими треками.
+    var isThinOnMap: Bool { self == .transit || self == .gap }
+}
+
+extension Color {
+    /// Цвет строкой, как его понимает карта MapLibre: «rgba(0, 122, 255, 1.000)».
+    func mapString(opacity: Double = 1) -> String {
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        UIColor(self).getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        func byte(_ value: CGFloat) -> Int { Int((min(1, max(0, value)) * 255).rounded()) }
+        return String(format: "rgba(%ld, %ld, %ld, %.3f)",
+                      byte(red), byte(green), byte(blue), Double(min(1, max(0, alpha))) * opacity)
     }
 }

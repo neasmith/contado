@@ -6,13 +6,12 @@
 //
 
 import SwiftUI
-import MapKit
 
 struct ContentView: View {
     @State private var store = TrackStore()
     @State private var areas = AreaStore()
     @State private var mode: MapMode = .activities
-    @State private var camera: MapCameraPosition = .automatic   // .automatic = «покажи всё нарисованное»
+    @State private var camera: MapCameraTarget = .everything    // куда смотрит карта
     @State private var selectedID: String?                       // выбранная поездка или nil
     @State private var focusedSegment: Int?                      // кусок, выбранный в хронологии
     @State private var panelHeight: PresentationDetent = .medium
@@ -60,21 +59,27 @@ struct ContentView: View {
 
     // MARK: - Части экрана
 
-    /// Карта — отдельный кусок экрана. Она перерисовывается, только когда меняется то,
-    /// что на ней нарисовано, а не при каждом движении панели (раньше из-за этого всё лагало).
+    /// Карта — отдельный кусок экрана. Она обновляется, только когда меняется то,
+    /// что на ней нарисовано, или камера, а не при каждом движении панели.
     private var mapLayer: some View {
-        MapLayer(camera: $camera,
-                 tracks: store.tracks,
-                 tracksKey: tracksKey,
-                 selectedID: selectedID,
-                 focusedSegment: focusedSegment,
-                 mode: mode,
-                 focus: mapFocus,
-                 areaChildren: mapChildren,
-                 outlines: areas.outlines,
-                 style: areaStyle,
-                 areasKey: areasKey)
+        MapLayer(scene: MapScene(tracks: store.tracks,
+                                 tracksKey: tracksKey,
+                                 selectedID: selectedID,
+                                 focusedSegment: focusedSegment,
+                                 mode: mode,
+                                 focus: mapFocus,
+                                 areaChildren: mapChildren,
+                                 outlines: areas.outlines,
+                                 style: areaStyle,
+                                 areasKey: areasKey),
+                 camera: camera,
+                 panel: mapPanel)
             .equatable()
+    }
+
+    private var mapPanel: MapPanel {
+        if panelHeight == panelSmall { return .small }
+        return panelHeight == .large ? .large : .medium
     }
 
     private var modePicker: some View {
@@ -163,14 +168,14 @@ struct ContentView: View {
     private func resetCamera() {
         switch mode {
         case .activities:
-            withAnimation { camera = .automatic }
+            camera = .everything
         case .places:
-            if let area = areas.placeFocus, let target = areas.shaped(area) { showRect(target.mapRect) }
+            if let area = areas.placeFocus, let target = areas.shaped(area) { show(target.box) }
         case .cities:
             if let area = areas.cityFocus, let target = areas.shaped(area) {
-                showRect(target.mapRect)
+                show(target.box)
             } else {
-                showRect(areas.cityRegions.mapRect)
+                show(areas.cityRegions.box)
             }
         }
     }
@@ -180,14 +185,14 @@ struct ContentView: View {
         selectedID = track.id
         focusedSegment = nil
         panelHeight = panelSmall                                 // опускаем панель, чтобы не закрывала трек
-        withAnimation { camera = .rect(track.mapRect) }
+        camera = .box(track.box)
     }
 
     /// «Назад» из подробностей.
     private func deselect() {
         selectedID = nil
         focusedSegment = nil
-        withAnimation { camera = .automatic }
+        camera = .everything
     }
 
     /// Нажали на кусок в хронологии. Повторное нажатие — обратно ко всей поездке.
@@ -195,115 +200,36 @@ struct ContentView: View {
         guard let track = selectedTrack else { return }
         if focusedSegment == index {
             focusedSegment = nil
-            withAnimation { camera = .rect(abovePanel(track.mapRect)) }
+            camera = .box(track.box)
             return
         }
         focusedSegment = index
         if panelHeight == .large { panelHeight = .medium }      // чтобы карта была видна
-        withAnimation { camera = .rect(abovePanel(track.mapRect(of: track.analysis.segments[index]))) }
+        camera = .box(track.box(of: track.analysis.segments[index]))
     }
 
-    /// Подлёт к прямоугольнику: области, городу, всем моим городам.
-    private func showRect(_ rect: MKMapRect) {
-        guard !rect.isNull else { return }
-        withAnimation { camera = .rect(abovePanel(rect)) }
-    }
-
-    /// Панель закрывает низ карты. Добавляем к рамке пустое место снизу,
-    /// чтобы нужный кусок оказался в верхней, видимой половине.
-    private func abovePanel(_ rect: MKMapRect) -> MKMapRect {
-        guard panelHeight != panelSmall else { return rect }
-        return MKMapRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height * 2)
+    /// Подлёт к рамке: области, городу, всем моим городам. Место под панель карта оставит сама.
+    private func show(_ box: GeoBox?) {
+        guard let box else { return }
+        camera = .box(box)
     }
 }
 
-/// Карта со всеми линиями. Equatable: SwiftUI сравнивает новую и старую версию через ==
-/// и не перерисовывает карту, если нарисованное не изменилось (например, просто сдвинули панель).
+/// Карта. Equatable: SwiftUI сравнивает новую и старую версию через ==
+/// и не трогает карту, если нарисованное и камера не изменились (например, просто сдвинули панель).
 private struct MapLayer: View, Equatable {
-    @Binding var camera: MapCameraPosition
-    let tracks: [Track]
-    let tracksKey: String
-    let selectedID: String?
-    let focusedSegment: Int?
-    let mode: MapMode
-    let focus: Region?
-    let areaChildren: [Region]
-    let outlines: [Int64: AreaOutline]
-    let style: AreaMapStyle
-    let areasKey: String
+    let scene: MapScene
+    let camera: MapCameraTarget
+    let panel: MapPanel
 
     /// Сравниваем только короткие признаки, а не тысячи точек.
     static func == (a: MapLayer, b: MapLayer) -> Bool {
-        a.tracksKey == b.tracksKey && a.selectedID == b.selectedID && a.focusedSegment == b.focusedSegment
-            && a.mode == b.mode && a.focus?.id == b.focus?.id && a.areasKey == b.areasKey && a.style == b.style
+        a.scene.looksSame(as: b.scene) && a.camera.id == b.camera.id
     }
 
     var body: some View {
-        Map(position: $camera) {
-            ForEach(drawOrder) { track in
-                ForEach(track.mapPieces) { piece in
-                    MapPolyline(coordinates: piece.coordinates)
-                        .stroke(color(of: piece, in: track), style: piece.kind.lineStyle(width: width(for: track)))
-                }
-            }
-            // Places и Cities: выбранная область и её части поверх треков.
-            if mode != .activities {
-                AreasMapContent(focus: focus, children: areaChildren, outlines: outlines, style: style)
-            }
-            // Кусок, выбранный в хронологии: белая подложка и линия толще.
-            ForEach(focusedPieces) { piece in
-                MapPolyline(coordinates: piece.coordinates)
-                    .stroke(.white, style: StrokeStyle(lineWidth: 11, lineCap: .round, lineJoin: .round))
-                MapPolyline(coordinates: piece.coordinates)
-                    .stroke(piece.kind.color, style: piece.kind.lineStyle(width: 7))
-            }
-            // Остановки — только у выбранной поездки.
-            ForEach(selectedTrack?.stops ?? []) { stop in
-                Annotation("", coordinate: stop.coordinate) {
-                    StopDot(isLong: stop.duration >= 600, isFocused: stop.id == focusedSegment)
-                }
-                .annotationTitles(.hidden)
-            }
-        }
-        .mapStyle(.standard(emphasis: .muted, pointsOfInterest: .excludingAll))
-    }
-
-    private var selectedTrack: Track? {
-        tracks.first { $0.id == selectedID }
-    }
-
-    /// Выбранную поездку рисуем последней, чтобы она была поверх остальных.
-    private var drawOrder: [Track] {
-        tracks.filter { $0.id != selectedID } + tracks.filter { $0.id == selectedID }
-    }
-
-    private var focusedPieces: [MapPiece] {
-        selectedTrack?.mapPieces.filter { $0.id == focusedSegment } ?? []
-    }
-
-    private func color(of piece: MapPiece, in track: Track) -> Color {
-        if mode != .activities { return .gray.opacity(0.5) }                    // в Places и Cities треки — фон
-        if let selectedID, track.id != selectedID { return .gray.opacity(0.4) }   // выбрана другая поездка
-        return piece.kind.color
-    }
-
-    private func width(for track: Track) -> CGFloat {
-        if mode != .activities { return 2 }
-        return track.id == selectedID ? 5 : 3
-    }
-}
-
-/// Кружок остановки: от 10 минут — крупнее, выбранный в хронологии — оранжевый.
-private struct StopDot: View {
-    let isLong: Bool
-    let isFocused: Bool
-
-    var body: some View {
-        let size: CGFloat = isFocused ? 18 : (isLong ? 14 : 9)
-        Circle()
-            .fill(isFocused ? Color.orange : Color.white)
-            .stroke(.black.opacity(0.7), lineWidth: 2)
-            .frame(width: size, height: size)
+        MapLibreView(scene: scene, camera: camera, panel: panel)
+            .ignoresSafeArea()
     }
 }
 

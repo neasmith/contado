@@ -1,0 +1,463 @@
+//
+//  MapLibreView.swift
+//  viision
+//
+//  Карта MapLibre внутри SwiftUI. Подложка — стиль Positron от OpenFreeMap
+//  (бесплатно, без ключа). Всё наше — свои слои поверх подложки:
+//  поездки, выбранная поездка, кусок из хронологии, остановки, области.
+//  Слои создаются один раз; при изменениях меняются только их данные и цвета.
+//
+
+import SwiftUI
+import MapLibre
+
+// MARK: - Что показать
+
+/// Куда навести камеру. Новый id — новый подлёт, даже если цель та же.
+struct MapCameraTarget: Equatable {
+    enum Kind: Equatable {
+        case everything        // все поездки
+        case box(GeoBox)       // рамка: поездка, кусок, область
+    }
+
+    var kind: Kind
+    var id = UUID()
+
+    static var everything: MapCameraTarget { MapCameraTarget(kind: .everything) }
+    static func box(_ box: GeoBox) -> MapCameraTarget { MapCameraTarget(kind: .box(box)) }
+}
+
+/// Высота панели снизу: от неё зависит, сколько места оставить камере.
+enum MapPanel: Equatable {
+    case small, medium, large
+}
+
+/// Всё, что нарисовано на карте. Ключи — короткие признаки, по ним видно, что изменилось.
+struct MapScene {
+    var tracks: [Track]
+    var tracksKey: String
+    var selectedID: String?
+    var focusedSegment: Int?
+    var mode: MapMode
+    var focus: Region?
+    var areaChildren: [Region]
+    var outlines: [Int64: AreaOutline]
+    var style: AreaMapStyle
+    var areasKey: String
+
+    /// Нарисовано то же самое (тысячи точек не сравниваем — только ключи).
+    func looksSame(as other: MapScene) -> Bool {
+        tracksKey == other.tracksKey && selectedID == other.selectedID
+            && focusedSegment == other.focusedSegment && mode == other.mode
+            && focus?.id == other.focus?.id && areasKey == other.areasKey && style == other.style
+    }
+}
+
+// MARK: - Карта
+
+struct MapLibreView: UIViewRepresentable {
+    let scene: MapScene
+    let camera: MapCameraTarget
+    let panel: MapPanel
+
+    static let styleURL = URL(string: "https://tiles.openfreemap.org/styles/positron")!
+
+    func makeCoordinator() -> MapCoordinator { MapCoordinator() }
+
+    func makeUIView(context: Context) -> MLNMapView {
+        let view = MLNMapView(frame: .zero, styleURL: Self.styleURL)
+        view.delegate = context.coordinator
+        view.isPitchEnabled = false
+        view.logoView.isHidden = true
+        // Снизу всё закрывает панель — значок авторов карты и компас ставим наверх, под переключатель.
+        view.attributionButtonPosition = .topRight
+        view.attributionButtonMargins = CGPoint(x: 8, y: 56)
+        view.compassViewPosition = .topLeft
+        view.compassViewMargins = CGPoint(x: 8, y: 56)
+        // Пока поездки грузятся — вся Италия.
+        view.setCenter(CLLocationCoordinate2D(latitude: 42.5, longitude: 12.5), zoomLevel: 4.5, animated: false)
+        context.coordinator.mapView = view
+        return view
+    }
+
+    func updateUIView(_ view: MLNMapView, context: Context) {
+        context.coordinator.update(scene: scene, camera: camera, panel: panel)
+    }
+}
+
+// MARK: - Управление картой
+
+final class MapCoordinator: NSObject {
+    weak var mapView: MLNMapView?
+
+    private var style: MLNStyle?
+    private var scene: MapScene?
+    private var camera: MapCameraTarget?
+    private var panel: MapPanel = .medium
+
+    // Что уже нарисовано — чтобы не перерисовывать лишнее.
+    private var drawnTracks: String?
+    private var drawnSelection: String?
+    private var drawnFocused: String?
+    private var drawnLook: String?
+    private var drawnAreas: String?
+    private var drawnAreaStyle: AreaMapStyle?
+    private var movedCameraID: UUID?
+    private var hasMoved = false
+
+    func update(scene: MapScene, camera: MapCameraTarget, panel: MapPanel) {
+        self.scene = scene
+        self.camera = camera
+        self.panel = panel
+        // Подложка ещё грузится — нарисуем и подлетим, когда загрузится.
+        guard let style else { return }
+        draw(scene, in: style)
+        move(to: camera)
+    }
+
+    fileprivate func styleLoaded(_ style: MLNStyle) {
+        self.style = style
+        MapLayers.add(to: style)
+        drawnTracks = nil
+        drawnSelection = nil
+        drawnFocused = nil
+        drawnLook = nil
+        drawnAreas = nil
+        drawnAreaStyle = nil
+        if let scene { draw(scene, in: style) }
+        if let camera { move(to: camera) }
+    }
+
+    // MARK: Рисование
+
+    private func draw(_ scene: MapScene, in style: MLNStyle) {
+        let tracksChanged = drawnTracks != scene.tracksKey
+        if tracksChanged {
+            drawnTracks = scene.tracksKey
+            set(MapLayers.tracks, MapShapes.lines(scene.tracks.flatMap(\.mapPieces)), in: style)
+        }
+
+        let selected = scene.tracks.first { $0.id == scene.selectedID }
+        let selection = scene.selectedID ?? ""
+        if tracksChanged || drawnSelection != selection {
+            drawnSelection = selection
+            set(MapLayers.selected, MapShapes.lines(selected?.mapPieces ?? []), in: style)
+            set(MapLayers.stops, MapShapes.stops(selected?.stops ?? []), in: style)
+        }
+
+        let focused = "\(selection)-\(scene.focusedSegment ?? -1)"
+        if tracksChanged || drawnFocused != focused {
+            drawnFocused = focused
+            let pieces = selected?.mapPieces.filter { $0.id == scene.focusedSegment } ?? []
+            let stops = selected?.stops.filter { $0.id == scene.focusedSegment } ?? []
+            set(MapLayers.focused, MapShapes.lines(pieces), in: style)
+            set(MapLayers.stopFocus, MapShapes.stops(stops), in: style)
+        }
+
+        let look = "\(scene.mode)-\(scene.selectedID != nil)"
+        if drawnLook != look {
+            drawnLook = look
+            MapLayers.styleTracks(in: style, mode: scene.mode, hasSelection: scene.selectedID != nil)
+        }
+
+        let areas = "\(scene.mode)-\(scene.areasKey)"
+        if drawnAreas != areas || drawnAreaStyle != scene.style {
+            drawnAreas = areas
+            drawnAreaStyle = scene.style
+            let shapes = scene.mode == .activities
+                ? MapShapes.AreaShapes.empty
+                : MapShapes.areas(focus: scene.focus, children: scene.areaChildren,
+                                  outlines: scene.outlines, style: scene.style)
+            set(MapLayers.areaFill, shapes.fills, in: style)
+            set(MapLayers.areaLine, shapes.borders, in: style)
+            set(MapLayers.areaFocus, shapes.focus, in: style)
+            set(MapLayers.areaLabels, shapes.labels, in: style)
+        }
+    }
+
+    private func set(_ sourceID: String, _ shape: MLNShape, in style: MLNStyle) {
+        (style.source(withIdentifier: sourceID) as? MLNShapeSource)?.shape = shape
+    }
+
+    // MARK: Камера
+
+    private func move(to target: MapCameraTarget) {
+        guard target.id != movedCameraID, let mapView, let scene else { return }
+        movedCameraID = target.id
+        let wanted: GeoBox?
+        switch target.kind {
+        case .everything: wanted = GeoBox.combined(scene.tracks.map(\.box))
+        case .box(let value): wanted = value
+        }
+        guard let box = wanted, mapView.bounds.width > 1, mapView.bounds.height > 1 else { return }
+        let bounds = MLNCoordinateBounds(
+            sw: CLLocationCoordinate2D(latitude: box.minLatitude, longitude: box.minLongitude),
+            ne: CLLocationCoordinate2D(latitude: box.maxLatitude, longitude: box.maxLongitude))
+        mapView.setVisibleCoordinateBounds(bounds, edgePadding: padding(in: mapView),
+                                           animated: hasMoved, completionHandler: nil)
+        hasMoved = true
+    }
+
+    /// Свободное место для камеры: сверху — переключатель режимов, снизу — панель.
+    private func padding(in view: MLNMapView) -> UIEdgeInsets {
+        let height = view.bounds.height
+        let top = view.safeAreaInsets.top + 56
+        var bottom: CGFloat
+        switch panel {
+        case .small: bottom = 110 + 24
+        case .medium, .large: bottom = height * 0.5 + 16
+        }
+        // На маленьком экране оставляем карте хотя бы 120 точек.
+        bottom = min(bottom, max(24, height - top - 120))
+        return UIEdgeInsets(top: top, left: 24, bottom: bottom, right: 24)
+    }
+}
+
+extension MapCoordinator: @preconcurrency MLNMapViewDelegate {
+    /// Подложка загрузилась — можно добавлять свои слои.
+    @objc(mapView:didFinishLoadingStyle:)
+    func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
+        styleLoaded(style)
+    }
+}
+
+// MARK: - Слои
+
+/// Наши источники данных и слои на карте. Снизу вверх:
+/// заливка областей → все поездки → границы областей → контур выбранной области →
+/// выбранная поездка → кусок из хронологии → (подписи подложки) → подписи областей → остановки.
+enum MapLayers {
+    static let tracks = "v-tracks"
+    static let selected = "v-selected"
+    static let focused = "v-focused"
+    static let stops = "v-stops"
+    static let stopFocus = "v-stop-focus"
+    static let areaFill = "v-area-fill"
+    static let areaLine = "v-area-line"
+    static let areaFocus = "v-area-focus"
+    static let areaLabels = "v-area-labels"
+
+    /// Цвет берётся из данных: у каждой линии и области он записан строкой.
+    private static let colorFromData: NSExpression = {
+        let json: [Any] = ["to-color", ["get", "color"]]
+        return NSExpression(mglJSONObject: json)
+    }()
+
+    static func add(to style: MLNStyle) {
+        var sources: [String: MLNShapeSource] = [:]
+        for id in [tracks, selected, focused, stops, stopFocus, areaFill, areaLine, areaFocus, areaLabels] {
+            if let old = style.source(withIdentifier: id) as? MLNShapeSource {
+                sources[id] = old
+            } else {
+                let source = MLNShapeSource(identifier: id, shape: nil, options: nil)
+                style.addSource(source)
+                sources[id] = source
+            }
+        }
+
+        // Линии — под подписями подложки (названия городов и улиц остаются читаемыми).
+        let firstLabel = style.layers.first { $0 is MLNSymbolStyleLayer }
+        func insert(_ layer: MLNStyleLayer) {
+            guard style.layer(withIdentifier: layer.identifier) == nil else { return }
+            if let firstLabel { style.insertLayer(layer, below: firstLabel) } else { style.addLayer(layer) }
+        }
+        func addOnTop(_ layer: MLNStyleLayer) {
+            guard style.layer(withIdentifier: layer.identifier) == nil else { return }
+            style.addLayer(layer)
+        }
+
+        if let source = sources[areaFill] {
+            let layer = MLNFillStyleLayer(identifier: areaFill, source: source)
+            layer.fillColor = colorFromData
+            insert(layer)
+        }
+        if let source = sources[tracks] {
+            insert(line("\(tracks)-thick", source, thin: false))
+            insert(line("\(tracks)-thin", source, thin: true))
+        }
+        if let source = sources[areaLine] {
+            let layer = line(areaLine, source, thin: nil)
+            layer.lineWidth = NSExpression(forConstantValue: 1.5)
+            insert(layer)
+        }
+        if let source = sources[areaFocus] {
+            let layer = line(areaFocus, source, thin: nil)
+            layer.lineColor = NSExpression(forConstantValue: UIColor.systemRed)
+            layer.lineWidth = NSExpression(forConstantValue: 3)
+            insert(layer)
+        }
+        if let source = sources[selected] {
+            let thick = line("\(selected)-thick", source, thin: false)
+            thick.lineWidth = NSExpression(forConstantValue: 5)
+            insert(thick)
+            let thin = line("\(selected)-thin", source, thin: true)
+            thin.lineWidth = NSExpression(forConstantValue: 2)
+            insert(thin)
+        }
+        if let source = sources[focused] {
+            // Белая подложка, чтобы выбранный кусок выделялся.
+            let under = line("\(focused)-under", source, thin: nil)
+            under.lineColor = NSExpression(forConstantValue: UIColor.white)
+            under.lineWidth = NSExpression(forConstantValue: 11)
+            under.lineCap = NSExpression(forConstantValue: "round")
+            insert(under)
+            let thick = line("\(focused)-thick", source, thin: false)
+            thick.lineWidth = NSExpression(forConstantValue: 7)
+            insert(thick)
+            let thin = line("\(focused)-thin", source, thin: true)
+            thin.lineWidth = NSExpression(forConstantValue: 2.8)
+            insert(thin)
+        }
+
+        if let source = sources[areaLabels] {
+            let layer = MLNSymbolStyleLayer(identifier: areaLabels, source: source)
+            layer.text = NSExpression(forKeyPath: "name")
+            layer.textFontNames = NSExpression(forConstantValue: ["Noto Sans Bold"])
+            layer.textFontSize = NSExpression(forConstantValue: 12)
+            layer.textColor = NSExpression(forConstantValue: UIColor(white: 0.15, alpha: 1))
+            layer.textHaloColor = NSExpression(forConstantValue: UIColor.white)
+            layer.textHaloWidth = NSExpression(forConstantValue: 1.5)
+            addOnTop(layer)
+        }
+        if let source = sources[stops] {
+            let layer = MLNCircleStyleLayer(identifier: stops, source: source)
+            layer.circleRadius = NSExpression(forKeyPath: "radius")
+            layer.circleColor = NSExpression(forConstantValue: UIColor.white)
+            layer.circleStrokeColor = NSExpression(forConstantValue: UIColor.black.withAlphaComponent(0.7))
+            layer.circleStrokeWidth = NSExpression(forConstantValue: 2)
+            addOnTop(layer)
+        }
+        if let source = sources[stopFocus] {
+            let layer = MLNCircleStyleLayer(identifier: stopFocus, source: source)
+            layer.circleRadius = NSExpression(forConstantValue: 9)
+            layer.circleColor = NSExpression(forConstantValue: UIColor.systemOrange)
+            layer.circleStrokeColor = NSExpression(forConstantValue: UIColor.black.withAlphaComponent(0.7))
+            layer.circleStrokeWidth = NSExpression(forConstantValue: 2)
+            addOnTop(layer)
+        }
+    }
+
+    /// Линия со скруглёнными углами. thin: true — только тонкие куски (метро, без GPS),
+    /// false — только обычные, nil — все.
+    private static func line(_ id: String, _ source: MLNSource, thin: Bool?) -> MLNLineStyleLayer {
+        let layer = MLNLineStyleLayer(identifier: id, source: source)
+        layer.lineJoin = NSExpression(forConstantValue: "round")
+        layer.lineCap = NSExpression(forConstantValue: thin == true ? "butt" : "round")
+        layer.lineColor = colorFromData
+        if let thin {
+            layer.predicate = NSPredicate(format: "stroke == %@", thin ? "thin" : "thick")
+        }
+        return layer
+    }
+
+    /// Все поездки: в Activities — цветные (или серые, если выбрана одна),
+    /// в Places и Cities — серый фон под областями.
+    static func styleTracks(in style: MLNStyle, mode: MapMode, hasSelection: Bool) {
+        guard let thick = style.layer(withIdentifier: "\(tracks)-thick") as? MLNLineStyleLayer,
+              let thin = style.layer(withIdentifier: "\(tracks)-thin") as? MLNLineStyleLayer else { return }
+        let width: Double = mode == .activities ? 3 : 2
+        let color: NSExpression
+        if mode != .activities {
+            color = NSExpression(forConstantValue: UIColor.systemGray.withAlphaComponent(0.5))
+        } else if hasSelection {
+            color = NSExpression(forConstantValue: UIColor.systemGray.withAlphaComponent(0.4))
+        } else {
+            color = colorFromData
+        }
+        thick.lineColor = color
+        thin.lineColor = color
+        thick.lineWidth = NSExpression(forConstantValue: width)
+        thin.lineWidth = NSExpression(forConstantValue: max(1.5, width * 0.4))
+    }
+}
+
+// MARK: - Данные для слоёв
+
+enum MapShapes {
+    static var empty: MLNShape { MLNShapeCollectionFeature(shapes: []) }
+
+    /// Куски поездок: у каждого цвет и «толщина» (обычный или тонкий).
+    static func lines(_ pieces: [MapPiece]) -> MLNShape {
+        var features: [MLNShape] = []
+        features.reserveCapacity(pieces.count)
+        for piece in pieces {
+            let coordinates = piece.coordinates
+            guard coordinates.count >= 2 else { continue }
+            let feature = MLNPolylineFeature(coordinates: coordinates, count: UInt(coordinates.count))
+            feature.attributes = [
+                "color": piece.kind.color.mapString(),
+                "stroke": piece.kind.isThinOnMap ? "thin" : "thick",
+            ]
+            features.append(feature)
+        }
+        return MLNShapeCollectionFeature(shapes: features)
+    }
+
+    /// Остановки: от 10 минут — кружок крупнее.
+    static func stops(_ stops: [StopPoint]) -> MLNShape {
+        let features: [MLNShape] = stops.map { stop -> MLNShape in
+            let feature = MLNPointFeature()
+            feature.coordinate = stop.coordinate
+            feature.attributes = ["radius": stop.duration >= 600 ? 7.0 : 4.5]
+            return feature
+        }
+        return MLNShapeCollectionFeature(shapes: features)
+    }
+
+    struct AreaShapes {
+        let fills: MLNShape
+        let borders: MLNShape
+        let focus: MLNShape
+        let labels: MLNShape
+
+        static var empty: AreaShapes {
+            AreaShapes(fills: MapShapes.empty, borders: MapShapes.empty,
+                       focus: MapShapes.empty, labels: MapShapes.empty)
+        }
+    }
+
+    /// Выбранная область (красный контур) и её части: заливка, границы, подписи.
+    /// Подписи, которые налезают друг на друга, карта прячет сама.
+    static func areas(focus: Region?, children: [Region], outlines: [Int64: AreaOutline],
+                      style: AreaMapStyle) -> AreaShapes {
+        var fills: [MLNShape] = []
+        var borders: [MLNShape] = []
+        var labels: [MLNShape] = []
+        for (index, child) in children.enumerated() {
+            guard let outline = outlines[child.id] else { continue }
+            let look = AreaLook.of(child, index: index, style: style)
+            let fillColor = look.fill.mapString(opacity: look.fillOpacity)
+            let borderColor = look.border.mapString(opacity: look.borderOpacity)
+            for ring in outline.rings.indices {
+                let coordinates = outline.coordinates(ring)
+                guard coordinates.count >= 4 else { continue }
+                if look.fillOpacity > 0 {
+                    let polygon = MLNPolygonFeature(coordinates: coordinates, count: UInt(coordinates.count))
+                    polygon.attributes = ["color": fillColor]
+                    fills.append(polygon)
+                }
+                let border = MLNPolylineFeature(coordinates: coordinates, count: UInt(coordinates.count))
+                border.attributes = ["color": borderColor]
+                borders.append(border)
+            }
+            let label = MLNPointFeature()
+            label.coordinate = outline.labelCoordinate
+            label.attributes = ["name": child.name]
+            labels.append(label)
+        }
+
+        var focusLines: [MLNShape] = []
+        if let focus, let outline = outlines[focus.id] {
+            for ring in outline.rings.indices {
+                let coordinates = outline.coordinates(ring)
+                guard coordinates.count >= 2 else { continue }
+                focusLines.append(MLNPolylineFeature(coordinates: coordinates, count: UInt(coordinates.count)))
+            }
+        }
+
+        return AreaShapes(fills: MLNShapeCollectionFeature(shapes: fills),
+                          borders: MLNShapeCollectionFeature(shapes: borders),
+                          focus: MLNShapeCollectionFeature(shapes: focusLines),
+                          labels: MLNShapeCollectionFeature(shapes: labels))
+    }
+}
