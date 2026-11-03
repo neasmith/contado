@@ -367,8 +367,10 @@ enum MapLayers {
         }
         let layer = MLNHillshadeStyleLayer(identifier: relief, source: source)
         layer.hillshadeExaggeration = NSExpression(forConstantValue: 0.35)
-        layer.hillshadeShadowColor = NSExpression(forConstantValue: UIColor(white: 0.2, alpha: 0.35))
-        layer.hillshadeHighlightColor = NSExpression(forConstantValue: UIColor(white: 1, alpha: 0.25))
+        // Цвета теней и света здесь — списки (по одному на источник света), а не один цвет:
+        // один цвет карта не принимает и приложение падает.
+        layer.hillshadeShadowColor = NSExpression(forConstantValue: [UIColor(white: 0.2, alpha: 0.35)])
+        layer.hillshadeHighlightColor = NSExpression(forConstantValue: [UIColor(white: 1, alpha: 0.25)])
         layer.hillshadeAccentColor = NSExpression(forConstantValue: UIColor(white: 0.3, alpha: 0.15))
         if let firstLine = style.layers.first(where: { $0 is MLNLineStyleLayer }) {
             style.insertLayer(layer, below: firstLine)
