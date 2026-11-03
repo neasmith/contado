@@ -190,14 +190,55 @@ nonisolated struct AreaOutline: Sendable {
         }
     }
 
+    /// Острова меньше этого (м) на карте не рисуем: у Сардинии их сотни, у всей Италии — больше
+    /// тысячи, и каждый — отдельная фигура на карте. Издалека их всё равно не видно.
+    static func minimumRingSize(for level: Int) -> Double {
+        switch level {
+        case ...4: return 2000    // страна и регионы
+        case 6: return 1000       // провинции
+        default: return 0         // коммуны и кварталы — всё
+        }
+    }
+
+    /// Размер кольца: диагональ прямоугольника вокруг него, м.
+    static func size(of ring: [GeoPoint]) -> Double {
+        guard let first = ring.first else { return 0 }
+        var minLat = first.latitude, maxLat = first.latitude
+        var minLon = first.longitude, maxLon = first.longitude
+        for p in ring {
+            minLat = min(minLat, p.latitude)
+            maxLat = max(maxLat, p.latitude)
+            minLon = min(minLon, p.longitude)
+            maxLon = max(maxLon, p.longitude)
+        }
+        let ky = 111_320.0
+        let kx = ky * cos(minLat * .pi / 180)
+        return (((maxLat - minLat) * ky) * ((maxLat - minLat) * ky)
+                + ((maxLon - minLon) * kx) * ((maxLon - minLon) * kx)).squareRoot()
+    }
+
     static func outlines(for regions: [Region]) -> [Int64: AreaOutline] {
         var result: [Int64: AreaOutline] = [:]
         for region in regions where region.hasShape {
             let tolerance = tolerance(for: region.level)
-            result[region.id] = AreaOutline(
-                id: region.id,
-                rings: region.rings.map { LineSimplifier.simplify($0, tolerance: tolerance) },
-                label: RegionGeometry.interiorPoint(of: region.rings))
+            let minimum = minimumRingSize(for: region.level)
+            var rings: [[GeoPoint]] = []
+            var largest: [GeoPoint] = []
+            var largestSize = -1.0
+            for ring in region.rings {
+                let ringSize = size(of: ring)
+                if ringSize > largestSize {
+                    largestSize = ringSize
+                    largest = ring
+                }
+                guard ringSize >= minimum else { continue }
+                let simple = LineSimplifier.simplify(ring, tolerance: tolerance)
+                if simple.count >= 4 { rings.append(simple) }   // меньше 4 точек — уже не фигура
+            }
+            // Совсем маленькая область (одни островки) — оставляем её самое большое кольцо как есть.
+            if rings.isEmpty, !largest.isEmpty { rings = [largest] }
+            result[region.id] = AreaOutline(id: region.id, rings: rings,
+                                            label: RegionGeometry.interiorPoint(of: region.rings))
         }
         return result
     }

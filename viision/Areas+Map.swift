@@ -48,7 +48,8 @@ struct AreasMapContent: MapContent {
                 ForEach(outline.rings.indices, id: \.self) { ring in
                     MapPolygon(coordinates: outline.coordinates(ring))
                         .foregroundStyle(AreaPalette.color(index).opacity(0.15))
-                        .stroke(AreaPalette.color(index), lineWidth: 1.5)
+                        // Скруглённые углы: на острых изгибах берега обычные углы вытягиваются в длинные шипы.
+                        .stroke(AreaPalette.color(index), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
                 }
                 // 55 подписей коммун на всю провинцию налезут друг на друга — там их не ставим.
                 // 20 регионов Италии ещё читаются.
@@ -66,7 +67,7 @@ struct AreasMapContent: MapContent {
         if let outline = outlines[focus.id] {
             ForEach(outline.rings.indices, id: \.self) { ring in
                 MapPolyline(coordinates: outline.coordinates(ring))
-                    .stroke(.red, lineWidth: 3)
+                    .stroke(.red, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
             }
         }
     }
