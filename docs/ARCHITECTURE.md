@@ -11,7 +11,7 @@
 | Сборка данных | GitHub Actions в `viision-data` | раз в месяц (и по кнопке Run workflow) собирает файлы карты |
 | Готовые файлы карты | `viision-data` → Releases → выпуск `italy` | `it-index.json`, `it-comuni.vpkg`, `province-<номер>.vpkg`; приложение качает их отсюда |
 | Источник карты | OpenStreetMap через Geofabrik (`italy-latest.osm.pbf`) | улицы и границы |
-| Источник поездок | Komoot / Strava → файлы GPX | импорт в приложение через «Файлы» |
+| Источник поездок | Komoot (синхронизация) и файлы GPX из Komoot / Strava | Komoot — через его внутренний API (api.komoot.de), как komootgpx; файлы — через «Файлы» |
 | Карта на экране | MapLibre Native (пакет `maplibre-gl-native-distribution` 6.31) | подложка — стиль Positron от OpenFreeMap: бесплатно, без ключа |
 | Названия городов | геокодер Apple (MKReverseGeocodingRequest) | автоназвания поездок |
 | Заметки | проект Claude «Exploring the city phone app» → `claude/engine-notes.md` | правила анализа, эталонные цифры, решения, план |
@@ -22,7 +22,8 @@
 ## Как идут данные
 
 ```
-Komoot / Strava ──GPX──▶ iPhone: Documents/Tracks ──▶ анализ (TrackAnalyzer) ──▶ карта и список
+Komoot ──api.komoot.de──▶ GPX ┐
+GPX из «Файлов» ───────────────┴▶ iPhone: Documents/Tracks ──▶ анализ (TrackAnalyzer) ──▶ карта и список
 
 OpenStreetMap ─▶ Geofabrik ─▶ GitHub Actions: osmium tags-filter + build_country.py
                                    │
@@ -43,6 +44,7 @@ OpenStreetMap ─▶ Geofabrik ─▶ GitHub Actions: osmium tags-filter + build
 |---|---|---|
 | `Tracks/*.gpx` | копии импортированных поездок — первоисточник | импорт |
 | `names.json` | названия поездок (авто и свои) | приложение |
+| `komoot.json` | какие поездки Komoot уже забраны и когда была синхронизация | приложение |
 | `Maps/it-index.json` | общий файл Италии | GitHub, ~2,3 МБ |
 | `Maps/it-comuni.vpkg` | упрощённые границы всех коммун (для Places) | GitHub, ~3 МБ |
 | `Maps/province-<номер>.vpkg` | провинции моих городов: точные границы и улицы | GitHub, несколько МБ каждая |
@@ -80,7 +82,8 @@ OpenStreetMap ─▶ Geofabrik ─▶ GitHub Actions: osmium tags-filter + build
 | `Track.swift`, `GPXReader.swift` | точка, поездка, чтение GPX |
 | `TrackAnalyzer.swift` | велосипед / пешком / транспорт / метро / остановки / без GPS |
 | `LineSimplifier.swift` | упрощение линий (Дуглас — Пекер) |
-| `TrackStore.swift` | список поездок, импорт, удаление |
+| `TrackStore.swift` | список поездок, импорт, удаление, запуск синхронизации с Komoot |
+| `KomootSync.swift` | вход в Komoot (ключ — в Keychain), список записанных поездок, сборка GPX из точек |
 | `TrackNames.swift` | автоназвания и переименование |
 | `Track+Map.swift` | рамки для камеры (`GeoBox`), цвета и толщина линий поездок |
 | `ActivitiesPanel.swift`, `TrackDetails.swift` | режим Activities: список и подробности поездки |
@@ -107,6 +110,7 @@ MapLibre — только в `MapLibreView`. Слои создаются оди�
 
 ## Чего пока нет
 
+- Синхронизация с Komoot в фоне, когда приложение закрыто (сейчас — при открытии и потягиванием списка).
 - Обновление уже скачанных файлов, когда на GitHub появились новые данные (телефон держит
   первую скачанную версию).
 - Другие страны (тот же скрипт, другой файл Geofabrik и код страны).
