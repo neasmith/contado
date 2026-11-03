@@ -175,18 +175,28 @@ nonisolated enum RegionVisits {
 
 // MARK: - Контуры для карты
 
-/// Упрощённые контуры области (15 м, все точки карта не потянет) и точка для подписи.
+/// Упрощённые контуры области и точка для подписи. Чем крупнее область, тем грубее контур:
+/// регион смотрят издалека, там 300 м не видно, а точек в разы меньше — карта не тормозит.
 nonisolated struct AreaOutline: Sendable {
     let id: Int64
     let rings: [[GeoPoint]]
     let label: GeoPoint
 
+    static func tolerance(for level: Int) -> Double {
+        switch level {
+        case ...4: return 300     // страна и регионы
+        case 6: return 100        // провинции
+        default: return 15        // коммуны и кварталы
+        }
+    }
+
     static func outlines(for regions: [Region]) -> [Int64: AreaOutline] {
         var result: [Int64: AreaOutline] = [:]
         for region in regions where region.hasShape {
+            let tolerance = tolerance(for: region.level)
             result[region.id] = AreaOutline(
                 id: region.id,
-                rings: region.rings.map { LineSimplifier.simplify($0, tolerance: 15) },
+                rings: region.rings.map { LineSimplifier.simplify($0, tolerance: tolerance) },
                 label: RegionGeometry.interiorPoint(of: region.rings))
         }
         return result

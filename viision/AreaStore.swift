@@ -229,9 +229,19 @@ import Observation
         }.filter { !$0.1.isEmpty }.sorted { rides(in: $0.0) > rides(in: $1.0) }   // свой регион первым
         let total = work.reduce(0) { $0 + $1.1.count }
         var done = 0
+        // Пока считаем, панель обновляем не чаще двух раз в секунду: иначе она перерисовывается
+        // после каждой коммуны и всё тормозит.
+        var lastShown = Date.distantPast
+        func show(force: Bool = false) {
+            guard force || Date().timeIntervalSince(lastShown) > 0.5 else { return }
+            lastShown = Date()
+            status = .calculating(done: done, total: total)
+            computed = fresh
+            aggregate()
+        }
         for (region, todo) in work {
             guard let file = indexByID[region.id]?.package else { continue }
-            status = .calculating(done: done, total: total)
+            show()
             let samples = await Task.detached { TrackSamples.make(from: tracks, inside: region) }.value
             let occupied = Self.occupiedCells(samples)
             var needFull: [Region] = []
@@ -255,7 +265,7 @@ import Observation
                 let fullByID = Dictionary(full.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
                 for comune in ordered {
                     guard !Task.isCancelled else { return }
-                    status = .calculating(done: done, total: total)
+                    show()
                     guard let exact = fullByID[comune.id], let package else { done += 1; continue }
                     let districts = (districtsOf[comune.id] ?? []).compactMap { fullByID[$0] }
                     let result = await Task.detached { () -> [Int64: AreaCoverage]? in
@@ -265,12 +275,9 @@ import Observation
                     guard !Task.isCancelled else { return }
                     if let result { fresh.merge(result) { $1 } }
                     done += 1
-                    computed = fresh
-                    aggregate()
                 }
             }
-            computed = fresh
-            aggregate()
+            show(force: true)
             let snapshot = CoverageCache(trackIDs: ids, dataVersion: index.date, areas: fresh)
             await Task.detached { _ = try? CoverageFile.save(snapshot) }.value
         }
