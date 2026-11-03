@@ -62,18 +62,19 @@ struct ContentView: View {
     /// Карта — отдельный кусок экрана. Она обновляется, только когда меняется то,
     /// что на ней нарисовано, или камера, а не при каждом движении панели.
     private var mapLayer: some View {
-        MapLayer(scene: MapScene(tracks: store.tracks,
-                                 tracksKey: tracksKey,
-                                 selectedID: selectedID,
-                                 focusedSegment: focusedSegment,
-                                 mode: mode,
-                                 focus: mapFocus,
-                                 areaChildren: mapChildren,
-                                 outlines: areas.outlines,
-                                 style: areaStyle,
-                                 areasKey: areasKey),
-                 camera: camera,
-                 panel: mapPanel)
+        let children = mapChildren    // считаем один раз: у Италии это могут быть тысячи коммун
+        return MapLayer(scene: MapScene(tracks: store.tracks,
+                                        tracksKey: tracksKey,
+                                        selectedID: selectedID,
+                                        focusedSegment: focusedSegment,
+                                        mode: mode,
+                                        focus: mapFocus,
+                                        areaChildren: children,
+                                        outlines: areas.outlines,
+                                        style: areaStyle(children),
+                                        areasKey: areasKey(children)),
+                        camera: camera,
+                        panel: mapPanel)
             .equatable()
     }
 
@@ -122,15 +123,15 @@ struct ContentView: View {
         }
     }
 
-    /// Части на карте: в Places — части открытой области, в Cities — кварталы города
-    /// или, если город не открыт, все мои города.
+    /// Части на карте: в Places — части открытой области по выбранной группировке,
+    /// в Cities — кварталы города или, если город не открыт, все мои города.
     private var mapChildren: [Region] {
         switch mode {
         case .activities:
             return []
         case .places:
             guard let focus = areas.placeFocus else { return [] }
-            return areas.placeChildren(of: focus)
+            return areas.placeMapParts(of: focus)
         case .cities:
             guard let focus = areas.cityFocus else { return areas.cityRegions }
             let city = areas.cityOf(focus) ?? focus
@@ -140,18 +141,20 @@ struct ContentView: View {
 
     /// Places: посещённые части — цветом. Cities: список городов — одним цветом,
     /// кварталы открытого города — каждый своим.
-    private var areaStyle: AreaMapStyle {
+    private func areaStyle(_ children: [Region]) -> AreaMapStyle {
         switch mode {
         case .activities: return .palette
-        case .places: return .visited(areas.visitedIDs(among: mapChildren))
+        case .places: return .visited(areas.visitedIDs(among: children))
         case .cities: return areas.cityFocus == nil ? .visited(Set(areas.cities)) : .palette
         }
     }
 
     /// Короткий «отпечаток» областей: изменился — значит, карту надо перерисовать.
-    private var areasKey: String {
+    private func areasKey(_ children: [Region]) -> String {
         let focusID = mapFocus?.id ?? 0
-        return "\(focusID)-\(mapChildren.count)-\(areas.outlines.count)-\(areas.visits.count)-\(areas.cities.count)"
+        let first = children.first?.id ?? 0
+        let last = children.last?.id ?? 0
+        return "\(focusID)-\(children.count)-\(first)-\(last)-\(areas.outlines.count)-\(areas.visits.count)-\(areas.cities.count)"
     }
 
     private var selectedTrack: Track? {

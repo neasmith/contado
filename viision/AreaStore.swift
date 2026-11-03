@@ -15,6 +15,22 @@ import Observation
         case failed(String)
     }
 
+    /// Как показывать части области в Places: у Италии — регионы, провинции или коммуны,
+    /// у региона — провинции или коммуны.
+    enum PlaceGrouping: String, CaseIterable, Identifiable {
+        case regions, provinces, comuni
+
+        var id: Self { self }
+
+        var title: String {
+            switch self {
+            case .regions: return "Regions"
+            case .provinces: return "Provinces"
+            case .comuni: return "Municipalities"
+            }
+        }
+    }
+
     /// Сколько коммун посещено внутри области (у страны, регионов и провинций).
     struct PlaceStats: Equatable {
         var visited = 0
@@ -44,6 +60,10 @@ import Observation
         let saved = UserDefaults.standard.integer(forKey: "placeFocusID")
         return saved == 0 ? nil : Int64(saved)
     }()
+    /// Выбранная группировка в Places: уровень области («2» — страна, «4» — регион) → группировка.
+    private(set) var placeGroupings: [String: String] = {
+        UserDefaults.standard.dictionary(forKey: "placeGrouping") as? [String: String] ?? [:]
+    }()
     /// Что открыто в Cities: город или его квартал. nil — список городов.
     var cityFocusID: Int64?
 
@@ -56,6 +76,8 @@ import Observation
     @ObservationIgnored private var packageAreas: [Int64: [Region]] = [:]   // провинция → её коммуны и кварталы
     @ObservationIgnored private var visitsKey = ""
     @ObservationIgnored private var regionsKey = ""
+    /// Части областей для Places уже посчитаны: у Италии это тысячи коммун, сортировать их на каждом кадре дорого.
+    @ObservationIgnored private var partsCache: [String: [Region]] = [:]
 
     /// Вся работа идёт одной задачей, которая живёт сама по себе:
     /// переключение режимов её не прерывает.
@@ -92,9 +114,88 @@ import Observation
         UserDefaults.standard.set(Int(region.id), forKey: "placeFocusID")
     }
 
-    /// Части области для Places: регионы, провинции, коммуны (без кварталов).
-    func placeChildren(of region: Region) -> [Region] {
-        children(of: region).filter { $0.level <= 8 }
+    /// Какие группировки можно выбрать у области. У провинции и у региона без провинций
+    /// (Валле-д'Аоста) выбора нет — там сразу коммуны.
+    func groupingOptions(of region: Region) -> [PlaceGrouping] {
+        switch region.level {
+        case 2: return [.regions, .provinces, .comuni]
+        case 4: return children(of: region).contains { $0.level == 6 } ? [.provinces, .comuni] : []
+        default: return []
+        }
+    }
+
+    /// Выбранная группировка (по умолчанию — первая: регионы у Италии, провинции у региона).
+    func grouping(of region: Region) -> PlaceGrouping? {
+        let options = groupingOptions(of: region)
+        if let saved = placeGroupings[String(region.level)].flatMap(PlaceGrouping.init(rawValue:)),
+           options.contains(saved) {
+            return saved
+        }
+        return options.first
+    }
+
+    func setGrouping(_ grouping: PlaceGrouping, of region: Region) {
+        placeGroupings[String(region.level)] = grouping.rawValue
+        UserDefaults.standard.set(placeGroupings, forKey: "placeGrouping")
+    }
+
+    /// Части области в Places — по выбранной группировке. Без кварталов.
+    func placeParts(of region: Region) -> [Region] {
+        let chosen = grouping(of: region)
+        let key = "\(region.id)-\(chosen?.rawValue ?? "")"
+        if let cached = partsCache[key] { return cached }
+        let parts: [Region]
+        switch chosen {
+        case .regions?:
+            parts = children(of: region).filter { $0.level == 4 }
+        case .provinces?:
+            parts = provinces(in: region)
+        case .comuni?:
+            parts = sortedByName(descendants(of: region, level: 8))
+        case nil:
+            parts = children(of: region).filter { $0.level <= 8 }
+        }
+        partsCache[key] = parts
+        return parts
+    }
+
+    /// Что рисовать на карте в Places. Коммуны всей Италии — только посещённые:
+    /// 8 тысяч границ разом карта не потянет, да и смотреть на них незачем.
+    func placeMapParts(of region: Region) -> [Region] {
+        let parts = placeParts(of: region)
+        if region.level == 2 && grouping(of: region) == .comuni {
+            return parts.filter { rides(in: $0) > 0 }
+        }
+        return parts
+    }
+
+    /// Провинции внутри области. У региона без провинций (Валле-д'Аоста) вместо них — сам регион.
+    private func provinces(in region: Region) -> [Region] {
+        if region.level == 4 { return children(of: region).filter { $0.level == 6 } }
+        var result: [Region] = []
+        for part in children(of: region) where part.level == 4 {
+            let inside = children(of: part).filter { $0.level == 6 }
+            result += inside.isEmpty ? [part] : inside
+        }
+        return sortedByName(result)
+    }
+
+    /// Все области нужного уровня внутри области, на любой глубине.
+    private func descendants(of region: Region, level: Int) -> [Region] {
+        var result: [Region] = []
+        var queue = children(of: region)
+        while let next = queue.popLast() {
+            if next.level == level {
+                result.append(next)
+            } else if next.level < level {
+                queue += children(of: next)
+            }
+        }
+        return result
+    }
+
+    private func sortedByName(_ list: [Region]) -> [Region] {
+        list.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     /// Посещённые области среди частей — их Places подсвечивает на карте.
@@ -344,6 +445,7 @@ import Observation
     /// Запоминаем области и строим справочники.
     private func setRegions(_ all: [Region]) {
         regions = all
+        partsCache = [:]
         byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var children: [Int64: [Region]] = [:]
         for area in all {

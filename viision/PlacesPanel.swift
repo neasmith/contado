@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Панель режима Places: где ты был. Италия → регионы → провинции → коммуны,
 /// и сколько коммун ты посетил в каждой области. Нажатие на часть — перейти внутрь.
+/// У Италии и региона можно выбрать, чем смотреть: регионами, провинциями или сразу коммунами.
 struct PlacesPanel: View {
     @Environment(TrackStore.self) private var store
     @Environment(AreaStore.self) private var areas
@@ -40,6 +41,7 @@ struct PlacesPanel: View {
                 }
                 Text(focus.displayName).font(.title2.bold())
                 summary(for: focus)
+                groupingPicker(for: focus)
             } else {
                 Text("Places").font(.title2.bold())
             }
@@ -70,10 +72,11 @@ struct PlacesPanel: View {
         } else if let stats = areas.stats[focus.id] {
             Text("\(stats.visited) of \(stats.total) municipalities · \(percent(stats.visited, of: stats.total))")
                 .font(.headline)
-            let parts = areas.placeChildren(of: focus).filter { $0.level < 8 }
+            let parts = areas.placeParts(of: focus).filter { $0.level < 8 }
             if !parts.isEmpty {
                 let visitedParts = parts.filter { areas.rides(in: $0) > 0 }.count
-                Text("\(visitedParts) of \(parts.count) \(focus.level == 2 ? "regions" : "provinces") · \(ridesText(areas.rides(in: focus)))")
+                let partsName = areas.grouping(of: focus) == .regions ? "regions" : "provinces"
+                Text("\(visitedParts) of \(parts.count) \(partsName) · \(ridesText(areas.rides(in: focus)))")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             } else {
@@ -84,14 +87,33 @@ struct PlacesPanel: View {
         }
     }
 
+    /// Переключатель «Регионы / Провинции / Коммуны» у Италии и «Провинции / Коммуны» у региона.
+    @ViewBuilder
+    private func groupingPicker(for focus: Region) -> some View {
+        let options = areas.groupingOptions(of: focus)
+        if let current = areas.grouping(of: focus), options.count > 1 {
+            Picker("Show", selection: Binding(get: { current },
+                                              set: { areas.setGrouping($0, of: focus) })) {
+                ForEach(options) { option in
+                    Text(option.title).tag(option)
+                }
+            }
+            .pickerStyle(.segmented)
+            .padding(.top, 6)
+        }
+    }
+
     // MARK: - Список частей
 
     private func list(for focus: Region) -> some View {
-        let children = areas.placeChildren(of: focus)
+        let children = areas.placeParts(of: focus)
         // Сверху — где больше посещено.
         let visited = children.filter { areas.rides(in: $0) > 0 }
             .sorted { (share($0), areas.rides(in: $0)) > (share($1), areas.rides(in: $1)) }
-        let notVisited = children.filter { areas.rides(in: $0) == 0 }
+        // Непосещённые коммуны всей Италии — почти 8 тысяч строк, их не показываем.
+        let showsNotVisited = !(focus.level == 2 && areas.grouping(of: focus) == .comuni)
+        let notVisited = showsNotVisited ? children.filter { areas.rides(in: $0) == 0 } : []
+        let title = areas.grouping(of: focus)?.title ?? focus.childrenTitle
 
         return List {
             if children.isEmpty {
@@ -102,11 +124,11 @@ struct PlacesPanel: View {
                         .foregroundStyle(.secondary)
                 }
             } else {
-                Section(focus.childrenTitle) {
-                    ForEach(visited) { row($0) }
+                Section(title) {
+                    ForEach(visited) { row($0, in: focus) }
                     if !notVisited.isEmpty {
                         DisclosureGroup("Not visited · \(notVisited.count)") {
-                            ForEach(notVisited) { row($0) }
+                            ForEach(notVisited) { row($0, in: focus) }
                         }
                     }
                 }
@@ -115,7 +137,9 @@ struct PlacesPanel: View {
         .scrollContentBackground(.hidden)
     }
 
-    private func row(_ region: Region) -> some View {
+    /// Строка части. Если часть лежит глубже (коммуна у региона, провинция у Италии),
+    /// под названием — где она: провинция коммуны или регион провинции.
+    private func row(_ region: Region, in focus: Region) -> some View {
         Button {
             areas.setPlaceFocus(region)
         } label: {
@@ -123,7 +147,12 @@ struct PlacesPanel: View {
                 Circle()
                     .fill(areas.rides(in: region) > 0 ? AreaPalette.visited : Color.gray.opacity(0.3))
                     .frame(width: 10, height: 10)
-                Text(region.name)
+                VStack(alignment: .leading) {
+                    Text(region.name)
+                    if region.parentID != focus.id, let parent = areas.parent(of: region) {
+                        Text(parent.displayName).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 Spacer()
                 Text(rowValue(region))
                     .monospacedDigit()
