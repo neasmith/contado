@@ -30,6 +30,7 @@ struct ContentView: View {
                 selectedID = nil
                 focusedSegment = nil
                 ridesHere = nil
+                areas.cityCandidateID = nil
                 resetCamera()
             }
             // Выбрали другую область или город — камера летит туда.
@@ -133,7 +134,7 @@ struct ContentView: View {
         switch mode {
         case .activities: return nil
         case .places: return areas.placeFocus
-        case .cities: return areas.cityFocus
+        case .cities: return areas.cityCandidate ?? areas.cityFocus   // коммуна из карточки — обведена
         }
     }
 
@@ -229,15 +230,26 @@ struct ContentView: View {
                 areas.setPlaceFocus(part)
             }
         case .cities:
-            if let focus = areas.cityFocus {
-                // Открыт город или квартал — нажатие выбирает квартал этого города.
-                let city = areas.cityOf(focus) ?? focus
+            if let focus = areas.cityFocus, let city = areas.cityOf(focus) {
+                // Открыт город или квартал: нажатие внутри города выбирает квартал.
                 let districts = areas.children(of: city).filter { $0.level == 10 }
                 if let district = areas.area(at: latitude, longitude, among: districts) {
+                    areas.cityCandidateID = nil
                     areas.cityFocusID = district.id
+                    return
                 }
-            } else if let city = areas.area(at: latitude, longitude, among: areas.cityRegions) {
+                if areas.area(at: latitude, longitude, among: [city]) != nil { return }
+            }
+            if let city = areas.area(at: latitude, longitude, among: areas.cityRegions) {
+                // Город из «Моих городов» — открываем.
+                areas.cityCandidateID = nil
                 areas.cityFocusID = city.id
+            } else if let comune = areas.comune(at: latitude, longitude) {
+                // Город не из списка — карточка с кнопкой «Add to My cities».
+                areas.cityCandidateID = comune.id
+                if panelHeight == panelSmall { panelHeight = .medium }
+            } else {
+                areas.cityCandidateID = nil
             }
         }
     }

@@ -10,6 +10,9 @@ struct CitiesPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if let candidate = areas.cityCandidate {
+                candidateCard(candidate)
+            }
             header
                 .padding(.horizontal, 20)
                 .padding(.top, 20)
@@ -29,6 +32,43 @@ struct CitiesPanel: View {
             guard !store.isBusy else { return }
             areas.start(tracks: store.tracks)
         }
+    }
+
+    // MARK: - Карточка города не из списка
+
+    /// Нажали на карте на коммуну, которой нет в «Моих городах»: можно добавить.
+    private func candidateCard(_ comune: Region) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(comune.name).font(.headline)
+                Spacer()
+                Button {
+                    areas.cityCandidateID = nil
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+            Text([areas.parent(of: comune)?.displayName, ridesText(areas.rides(in: comune))]
+                    .compactMap { $0 }.joined(separator: " · "))
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Button {
+                areas.addCity(comune)
+                areas.cityCandidateID = nil
+                areas.cityFocusID = comune.id
+            } label: {
+                Label("Add to My cities", systemImage: "plus.circle")
+            }
+            .buttonStyle(.borderedProminent)
+            .padding(.top, 2)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .padding(.horizontal, 16)
+        .padding(.top, 16)
     }
 
     // MARK: - Шапка

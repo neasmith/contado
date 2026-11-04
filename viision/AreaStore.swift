@@ -73,6 +73,8 @@ nonisolated struct CityStreets: Sendable {
     }()
     /// Что открыто в Cities: город или его квартал. nil — список городов.
     var cityFocusID: Int64?
+    /// Коммуна, на которую нажали в Cities, но её нет в «Моих городах» — для карточки «Add to My cities».
+    var cityCandidateID: Int64?
     /// Улицы открытого в Cities города (nil — город не открыт или его файл ещё не скачан).
     private(set) var cityStreets: CityStreets?
 
@@ -87,6 +89,9 @@ nonisolated struct CityStreets: Sendable {
     @ObservationIgnored private var regionsKey = ""
     /// Части областей для Places уже посчитаны: у Италии это тысячи коммун, сортировать их на каждом кадре дорого.
     @ObservationIgnored private var partsCache: [String: [Region]] = [:]
+    /// Рамки контуров для нажатий на карту и список всех коммун — считаем один раз.
+    @ObservationIgnored private var boxCache: [Int64: GeoBox] = [:]
+    @ObservationIgnored private var allComuni: [Region]?
 
     /// Вся работа идёт одной задачей, которая живёт сама по себе:
     /// переключение режимов её не прерывает.
@@ -301,8 +306,7 @@ nonisolated struct CityStreets: Sendable {
     /// Сначала грубо — по рамке вокруг контура, потом точно — внутри ли контура.
     func area(at latitude: Double, _ longitude: Double, among areas: [Region]) -> Region? {
         for area in areas {
-            guard let outline = outlines[area.id], !outline.rings.isEmpty else { continue }
-            guard let box = GeoBox(around: outline.rings.joined()),
+            guard let outline = outlines[area.id], let box = outlineBox(area.id),
                   latitude >= box.minLatitude, latitude <= box.maxLatitude,
                   longitude >= box.minLongitude, longitude <= box.maxLongitude else { continue }
             if RegionShape(rings: outline.rings).contains(latitude: latitude, longitude: longitude) {
@@ -310,6 +314,21 @@ nonisolated struct CityStreets: Sendable {
             }
         }
         return nil
+    }
+
+    /// Любая коммуна Италии под точкой (нажатие в Cities на город не из списка).
+    func comune(at latitude: Double, _ longitude: Double) -> Region? {
+        if allComuni == nil { allComuni = regions.filter { $0.level == 8 } }
+        return area(at: latitude, longitude, among: allComuni ?? [])
+    }
+
+    var cityCandidate: Region? { cityCandidateID.flatMap { byID[$0] } }
+
+    private func outlineBox(_ id: Int64) -> GeoBox? {
+        if let cached = boxCache[id] { return cached }
+        guard let outline = outlines[id], let box = GeoBox(around: outline.rings.joined()) else { return nil }
+        boxCache[id] = box
+        return box
     }
 
     /// Провинция (или регион без провинций), чей файл нужен этому городу.
@@ -490,6 +509,7 @@ nonisolated struct CityStreets: Sendable {
         guard !Task.isCancelled else { return }
         setRegions(all)
         outlines = shapes
+        boxCache = [:]
         regionsKey = key
     }
 
@@ -521,6 +541,7 @@ nonisolated struct CityStreets: Sendable {
     private func setRegions(_ all: [Region]) {
         regions = all
         partsCache = [:]
+        allComuni = nil
         byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var children: [Int64: [Region]] = [:]
         for area in all {
