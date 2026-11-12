@@ -16,12 +16,14 @@ struct ContentView: View {
     @State private var selectedID: String?                       // выбранная поездка или nil
     @State private var focusedSegment: Int?                      // кусок, выбранный в хронологии
     @State private var ridesHere: [String]?                      // поездки под нажатием на карту
+    @AppStorage("baseMapStyle") private var baseStyleName = MapBaseStyle.positron.rawValue   // подложка карты
     @State private var panelHeight: PresentationDetent = .medium
 
     private let panelSmall: PresentationDetent = .height(110)
 
     var body: some View {
         mapLayer
+            .overlay(alignment: .topLeading) { baseStyleButton }
             .safeAreaInset(edge: .top) { modePicker }
             .sheet(isPresented: .constant(true)) { panel }
             .task { await store.load() }
@@ -92,7 +94,8 @@ struct ContentView: View {
                                         streets: mapStreets),
                         camera: camera,
                         panel: mapPanel,
-                        onTap: handleTap)
+                        onTap: handleTap,
+                        baseStyle: baseStyle)
             .equatable()
     }
 
@@ -106,6 +109,26 @@ struct ContentView: View {
     private var mapPanel: MapPanel {
         if panelHeight == panelSmall { return .small }
         return panelHeight == .large ? .large : .medium
+    }
+
+    private var baseStyle: MapBaseStyle {
+        MapBaseStyle(rawValue: baseStyleName) ?? .positron
+    }
+
+    /// ВРЕМЕННО: переключатель подложки, чтобы выбрать её на телефоне. Потом оставим одну.
+    private var baseStyleButton: some View {
+        Button {
+            baseStyleName = baseStyle.next.rawValue
+        } label: {
+            Label(baseStyle.title, systemImage: "map")
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(.thinMaterial, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, 12)
+        .padding(.top, 8)
     }
 
     private var modePicker: some View {
@@ -311,14 +334,15 @@ private struct MapLayer: View, Equatable {
     let camera: MapCameraTarget
     let panel: MapPanel
     let onTap: (MapTap) -> Void
+    let baseStyle: MapBaseStyle
 
     /// Сравниваем только короткие признаки, а не тысячи точек.
     static func == (a: MapLayer, b: MapLayer) -> Bool {
-        a.scene.looksSame(as: b.scene) && a.camera.id == b.camera.id
+        a.scene.looksSame(as: b.scene) && a.camera.id == b.camera.id && a.baseStyle == b.baseStyle
     }
 
     var body: some View {
-        MapLibreView(scene: scene, camera: camera, panel: panel, onTap: onTap)
+        MapLibreView(scene: scene, camera: camera, panel: panel, onTap: onTap, baseStyle: baseStyle)
             .ignoresSafeArea()
     }
 }

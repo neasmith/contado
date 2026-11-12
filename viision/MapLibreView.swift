@@ -34,6 +34,29 @@ struct MapTap {
     let trackIDs: [String]
 }
 
+/// Подложка карты. Все три — бесплатные стили OpenFreeMap.
+/// ВРЕМЕННО переключаются кнопкой на карте, чтобы выбрать на телефоне; потом оставим одну.
+enum MapBaseStyle: String, CaseIterable {
+    case positron      // спокойная серая
+    case liberty       // цветная, как обычная туристическая карта
+    case bright        // яркая
+
+    var url: URL { URL(string: "https://tiles.openfreemap.org/styles/\(rawValue)")! }
+
+    var title: String {
+        switch self {
+        case .positron: return "Positron"
+        case .liberty: return "Liberty"
+        case .bright: return "Bright"
+        }
+    }
+
+    var next: MapBaseStyle {
+        let all = Self.allCases
+        return all[(all.firstIndex(of: self)! + 1) % all.count]
+    }
+}
+
 /// Высота панели снизу: от неё зависит, сколько места оставить камере.
 enum MapPanel: Equatable {
     case small, medium, large
@@ -67,42 +90,6 @@ struct MapScene {
     }
 }
 
-// MARK: - ВРЕМЕННО: замеры
-
-/// ВРЕМЕННО: замеры для поиска тормозов — сколько карта занимает главный поток и
-/// насколько главный поток вообще бывает занят после запуска. Показывается в Places.
-@MainActor @Observable final class DebugTimes {
-    static let shared = DebugTimes()
-    var map = ""
-    var mainBlocked = ""
-    private let launched = Date()
-
-    private init() {
-        // Каждые 0,1 с просим главный поток отметиться. Если он отметился позже,
-        // значит, был занят — запоминаем самую долгую занятость за первые 20 секунд.
-        Task { @MainActor in
-            var last = Date()
-            var worst = 0.0
-            for _ in 0..<200 {
-                try? await Task.sleep(for: .milliseconds(100))
-                let now = Date()
-                let busy = now.timeIntervalSince(last) - 0.1
-                if busy > worst {
-                    worst = busy
-                    mainBlocked = "main busy max \(String(format: "%.2f", busy)) s at +\(String(format: "%.1f", now.timeIntervalSince(launched)))"
-                }
-                last = now
-            }
-        }
-    }
-
-    func note(_ label: String, since start: Date) {
-        let seconds = Date().timeIntervalSince(start)
-        guard seconds >= 0.02 else { return }
-        map += " · \(label) \(String(format: "%.2f", seconds)) at +\(String(format: "%.1f", Date().timeIntervalSince(launched)))"
-    }
-}
-
 // MARK: - Карта
 
 struct MapLibreView: UIViewRepresentable {
@@ -110,14 +97,13 @@ struct MapLibreView: UIViewRepresentable {
     let camera: MapCameraTarget
     let panel: MapPanel
     let onTap: (MapTap) -> Void
-
-    static let styleURL = URL(string: "https://tiles.openfreemap.org/styles/positron")!
+    let baseStyle: MapBaseStyle
 
     func makeCoordinator() -> MapCoordinator { MapCoordinator() }
 
     func makeUIView(context: Context) -> MLNMapView {
-        _ = DebugTimes.shared       // ВРЕМЕННО: запускаем замеры с самого начала
-        let view = MLNMapView(frame: .zero, styleURL: Self.styleURL)
+        let view = MLNMapView(frame: .zero, styleURL: baseStyle.url)
+        context.coordinator.baseStyle = baseStyle
         view.delegate = context.coordinator
         view.isPitchEnabled = false
         view.logoView.isHidden = true
@@ -145,6 +131,7 @@ struct MapLibreView: UIViewRepresentable {
 
     func updateUIView(_ view: MLNMapView, context: Context) {
         context.coordinator.onTap = onTap
+        context.coordinator.switchBase(to: baseStyle)
         context.coordinator.update(scene: scene, camera: camera, panel: panel)
     }
 }
@@ -154,6 +141,7 @@ struct MapLibreView: UIViewRepresentable {
 final class MapCoordinator: NSObject {
     weak var mapView: MLNMapView?
     var onTap: ((MapTap) -> Void)?
+    var baseStyle: MapBaseStyle = .positron
 
     private var style: MLNStyle?
     private var scene: MapScene?
@@ -181,11 +169,17 @@ final class MapCoordinator: NSObject {
         move(to: camera)
     }
 
+    /// Сменить подложку. Наши слои пропадут вместе со старой — добавятся заново, когда новая загрузится.
+    func switchBase(to newStyle: MapBaseStyle) {
+        guard newStyle != baseStyle, let mapView else { return }
+        baseStyle = newStyle
+        style = nil
+        mapView.styleURL = newStyle.url
+    }
+
     fileprivate func styleLoaded(_ style: MLNStyle) {
         self.style = style
-        let began = Date()
         MapLayers.add(to: style)
-        DebugTimes.shared.note("map layers", since: began)
         drawnTracks = nil
         drawnSelection = nil
         drawnFocused = nil
@@ -200,17 +194,10 @@ final class MapCoordinator: NSObject {
     // MARK: Рисование
 
     private func draw(_ scene: MapScene, in style: MLNStyle) {
-        let drawBegan = Date()
-        defer { DebugTimes.shared.note("map draw", since: drawBegan) }
         let tracksChanged = drawnTracks != scene.tracksKey
         if tracksChanged {
             drawnTracks = scene.tracksKey
-            let began = Date()
-            let shape = MapShapes.lines(scene.tracks.map { (track: $0.id, pieces: $0.mapPieces) })
-            DebugTimes.shared.note("rides shapes", since: began)
-            let handOver = Date()
-            set(MapLayers.tracks, shape, in: style)
-            DebugTimes.shared.note("rides to map", since: handOver)
+            set(MapLayers.tracks, MapShapes.lines(scene.tracks.map { (track: $0.id, pieces: $0.mapPieces) }), in: style)
         }
 
         let selected = scene.tracks.first { $0.id == scene.selectedID }
@@ -387,6 +374,11 @@ enum MapLayers {
             insert(layer)
         }
         if let source = sources[tracks] {
+            // Белая обводка под поездками — чтобы они читались на любой подложке, как в Komoot.
+            let casing = line("\(tracks)-casing", source, thin: false)
+            casing.lineColor = NSExpression(forConstantValue: UIColor.white)
+            casing.lineWidth = byZoom([5: 3, 10: 4.5, 14: 7, 17: 10])
+            insert(casing)
             insert(line("\(tracks)-thick", source, thin: false))
             insert(line("\(tracks)-thin", source, thin: true))
         }
@@ -415,25 +407,29 @@ enum MapLayers {
             insert(layer)
         }
         if let source = sources[selected] {
+            let casing = line("\(selected)-casing", source, thin: false)
+            casing.lineColor = NSExpression(forConstantValue: UIColor.white)
+            casing.lineWidth = byZoom([5: 5, 10: 6.5, 14: 9, 17: 13])
+            insert(casing)
             let thick = line("\(selected)-thick", source, thin: false)
-            thick.lineWidth = NSExpression(forConstantValue: 5)
+            thick.lineWidth = byZoom([5: 3, 10: 4, 14: 6, 17: 9])
             insert(thick)
             let thin = line("\(selected)-thin", source, thin: true)
-            thin.lineWidth = NSExpression(forConstantValue: 2)
+            thin.lineWidth = byZoom([5: 1.5, 14: 2.5, 17: 3.5])
             insert(thin)
         }
         if let source = sources[focused] {
             // Белая подложка, чтобы выбранный кусок выделялся.
             let under = line("\(focused)-under", source, thin: nil)
             under.lineColor = NSExpression(forConstantValue: UIColor.white)
-            under.lineWidth = NSExpression(forConstantValue: 11)
+            under.lineWidth = byZoom([5: 7, 14: 11, 17: 15])
             under.lineCap = NSExpression(forConstantValue: "round")
             insert(under)
             let thick = line("\(focused)-thick", source, thin: false)
-            thick.lineWidth = NSExpression(forConstantValue: 7)
+            thick.lineWidth = byZoom([5: 4, 14: 7, 17: 10])
             insert(thick)
             let thin = line("\(focused)-thin", source, thin: true)
-            thin.lineWidth = NSExpression(forConstantValue: 2.8)
+            thin.lineWidth = byZoom([5: 1.5, 14: 2.8, 17: 4])
             insert(thin)
         }
 
@@ -491,8 +487,13 @@ enum MapLayers {
         layer.hillshadeShadowColor = NSExpression(forConstantValue: [UIColor(white: 0.2, alpha: 0.35)])
         layer.hillshadeHighlightColor = NSExpression(forConstantValue: [UIColor(white: 1, alpha: 0.25)])
         layer.hillshadeAccentColor = NSExpression(forConstantValue: UIColor(white: 0.3, alpha: 0.15))
-        if let firstLine = style.layers.first(where: { $0 is MLNLineStyleLayer }) {
-            style.insertLayer(layer, below: firstLine)
+        // Под реками, дорогами и домами, но над лесами и полями — так в любой из подложек.
+        let anchor = style.layers.first { layer in
+            guard let vector = layer as? MLNVectorStyleLayer else { return false }
+            return ["waterway", "transportation", "building"].contains(vector.sourceLayerIdentifier ?? "")
+        }
+        if let anchor {
+            style.insertLayer(layer, below: anchor)
         } else if let firstLabel = style.layers.first(where: { $0 is MLNSymbolStyleLayer }) {
             style.insertLayer(layer, below: firstLabel)
         } else {
@@ -528,21 +529,30 @@ enum MapLayers {
     static func styleTracks(in style: MLNStyle, mode: MapMode, hasSelection: Bool, hidden: Bool) {
         guard let thick = style.layer(withIdentifier: "\(tracks)-thick") as? MLNLineStyleLayer,
               let thin = style.layer(withIdentifier: "\(tracks)-thin") as? MLNLineStyleLayer else { return }
+        let casing = style.layer(withIdentifier: "\(tracks)-casing")
         thick.isVisible = !hidden
         thin.isVisible = !hidden
-        let width: Double = mode == .activities ? 3 : 2
+        // Обводка — только когда все поездки цветные (в Activities, ничего не выбрано).
+        let colorful = mode == .activities && !hasSelection
+        casing?.isVisible = !hidden && colorful
         let color: NSExpression
         if mode != .activities {
             color = NSExpression(forConstantValue: UIColor.systemGray.withAlphaComponent(0.5))
         } else if hasSelection {
-            color = NSExpression(forConstantValue: UIColor.systemGray.withAlphaComponent(0.4))
+            color = NSExpression(forConstantValue: UIColor.systemGray.withAlphaComponent(0.45))
         } else {
             color = colorFromData
         }
         thick.lineColor = color
         thin.lineColor = color
-        thick.lineWidth = NSExpression(forConstantValue: width)
-        thin.lineWidth = NSExpression(forConstantValue: max(1.5, width * 0.4))
+        // Толщина растёт с приближением: издалека тонко, вблизи хорошо видно.
+        if colorful {
+            thick.lineWidth = byZoom([5: 1.5, 10: 2.5, 14: 4.5, 17: 7])
+            thin.lineWidth = byZoom([5: 1, 14: 1.8, 17: 2.6])
+        } else {
+            thick.lineWidth = byZoom([5: 1, 14: 2.5, 17: 4])
+            thin.lineWidth = byZoom([5: 1, 14: 1.5, 17: 2])
+        }
     }
 }
 

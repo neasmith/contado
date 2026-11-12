@@ -31,14 +31,26 @@ nonisolated enum RegionGeometry {
     /// Точка гарантированно внутри области: проводим горизонтальную линию через середину
     /// и берём середину самого широкого участка, который лежит внутри. Нужна для подписи на карте.
     static func interiorPoint(of rings: [[GeoPoint]]) -> GeoPoint {
-        func span(_ ring: [GeoPoint]) -> Double {
-            let lats = ring.map(\.latitude)
-            return (lats.max() ?? 0) - (lats.min() ?? 0)
+        // Самое высокое кольцо (по широте). Размах каждого кольца считаем один раз:
+        // у Италии больше тысячи островков, и пересчитывать каждый раз — заметно долго.
+        var main: [GeoPoint] = []
+        var mainLow = 0.0, mainHigh = 0.0
+        var bestSpan = -1.0
+        for ring in rings where !ring.isEmpty {
+            var low = Double.infinity, high = -Double.infinity
+            for point in ring {
+                low = min(low, point.latitude)
+                high = max(high, point.latitude)
+            }
+            if high - low > bestSpan {
+                bestSpan = high - low
+                main = ring
+                mainLow = low
+                mainHigh = high
+            }
         }
-        let main = rings.max { span($0) < span($1) } ?? []
-        let lats = main.map(\.latitude)
         // Крошечный сдвиг, чтобы линия не прошла ровно через вершину.
-        let lat = ((lats.min() ?? 0) + (lats.max() ?? 0)) / 2 + 1e-9
+        let lat = (mainLow + mainHigh) / 2 + 1e-9
 
         var crossings: [Double] = []
         for ring in rings where ring.count > 1 {

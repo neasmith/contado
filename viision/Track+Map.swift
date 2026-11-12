@@ -101,11 +101,12 @@ extension Track {
 // MARK: - Цвета и линии
 
 extension SegmentKind {
+    /// Насыщенные цвета: на карте поездки должны читаться на любой подложке.
     var color: Color {
         switch self {
-        case .bike: .blue
-        case .walk: .orange
-        case .vehicle, .transit: .purple
+        case .bike: Color(red: 0.0, green: 0.43, blue: 1.0)          // синий
+        case .walk: Color(red: 1.0, green: 0.45, blue: 0.0)          // оранжевый
+        case .vehicle, .transit: Color(red: 0.58, green: 0.27, blue: 0.9)   // фиолетовый
         case .stop: .gray
         case .gap: .gray.opacity(0.9)
         }
