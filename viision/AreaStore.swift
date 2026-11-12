@@ -541,7 +541,8 @@ nonisolated struct CityStreets: Sendable {
                 // Граница города — для обрезки сырых треков в Activities; 10 м на глаз не видно.
                 let border = exact.rings.map { LineSimplifier.simplify($0, tolerance: 10) }
                 CoveredFile(trackIDs: ids, dataVersion: version, lines: computed.covered,
-                            counts: computed.counts, border: border).save(city: outline.id)
+                            counts: computed.counts, border: border,
+                            version: CoveredFile.currentVersion).save(city: outline.id)
                 let cityHeat = CityHeat(cityID: outline.id, lines: computed.covered, counts: computed.counts,
                                         border: border)
                 return (areas: computed.areas, heat: cityHeat)

@@ -378,8 +378,16 @@ enum MapLayers {
             }
         }
 
-        // Линии — под подписями подложки (названия городов и улиц остаются читаемыми).
-        let firstLabel = style.layers.first { $0 is MLNSymbolStyleLayer }
+        // Линии — под подписями подложки (названия городов и улиц остаются читаемыми),
+        // но над её дорогами, мостами и домами. В Liberty первые значки (стрелки одностороннего
+        // движения) лежат ниже мостов и объёмных домов: если класть линии под них, дома
+        // (полупрозрачные) рисуются поверх линий и линии там бледнеют.
+        let baseLayers = style.layers
+        let lastBase = baseLayers.lastIndex { layer in
+            guard let vector = layer as? MLNVectorStyleLayer else { return false }
+            return ["transportation", "building"].contains(vector.sourceLayerIdentifier ?? "")
+        }
+        let firstLabel = baseLayers[(lastBase.map { $0 + 1 } ?? 0)...].first { $0 is MLNSymbolStyleLayer }
         func insert(_ layer: MLNStyleLayer) {
             guard style.layer(withIdentifier: layer.identifier) == nil else { return }
             if let firstLabel { style.insertLayer(layer, below: firstLabel) } else { style.addLayer(layer) }
