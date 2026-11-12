@@ -56,6 +56,11 @@ nonisolated struct CityStreets: Sendable {
     /// Растёт, когда области собраны заново (поменялись границы) — по нему камера и карта
     /// понимают, что пора обновиться.
     private(set) var regionsVersion = 0
+    /// ВРЕМЕННО: сколько секунд занял каждый этап подготовки — чтобы найти, что тормозит Places.
+    /// Показывается мелкой строкой в Places. Убрать, когда разберёмся.
+    private(set) var timings = ""
+    private let created = Date()
+    @ObservationIgnored private var lastMark = Date()
     /// Номер области → сколько поездок через неё прошло.
     private(set) var visits: [Int64: Int] = [:]
     /// Номер страны, региона или провинции → посещённые коммуны.
@@ -382,8 +387,17 @@ nonisolated struct CityStreets: Sendable {
         start(tracks: tracks)
     }
 
+    /// ВРЕМЕННО: записать, сколько занял этап, который только что закончился.
+    private func mark(_ label: String) {
+        let now = Date()
+        timings += " · \(label) \(String(format: "%.1f", now.timeIntervalSince(lastMark)))"
+        lastMark = now
+    }
+
     private func run(tracks: [Track], ids: [String]) async {
         let started = Date()
+        timings = "start +\(String(format: "%.1f", started.timeIntervalSince(created)))"
+        lastMark = started
 
         // 1. Общий файл страны: с телефона, а в первый раз — с GitHub.
         if index == nil {
@@ -401,6 +415,7 @@ nonisolated struct CityStreets: Sendable {
             }
         }
         guard let index = self.index else { return }
+        mark("index")
 
         // 2. Сразу — список областей (контуры есть у страны, регионов и провинций) и посещённые
         //    из файла, если все поездки там уже посчитаны. Places готов, пока грузятся границы коммун.
@@ -408,17 +423,24 @@ nonisolated struct CityStreets: Sendable {
             let quick = index.areas.map(\.region)
             let shapes = await Task.detached { AreaOutline.outlines(for: quick) }.value
             guard !Task.isCancelled else { return }
+            mark("outlines")
             setRegions(quick)
             outlines = shapes
+            mark("list")
             await countVisits(tracks: tracks, ids: ids, allowCounting: false)
             guard !Task.isCancelled else { return }
-            if !visitsKey.isEmpty { status = .ready }
+            mark("saved visits")
+            if !visitsKey.isEmpty {
+                status = .ready
+                timings += " · SHOWN +\(String(format: "%.1f", Date().timeIntervalSince(started)))"
+            }
             // Проценты улиц моих городов — тоже сразу из сохранённого, если поездки те же.
             let version = index.date
             if let saved = await Task.detached(operation: { CoverageFile.load() }).value,
                saved.dataVersion == version, saved.trackIDs == ids, coverage.isEmpty {
                 coverage = saved.areas
             }
+            mark("saved %")
         }
 
         // 3. Границы всех коммун (тяжелее), все области с контурами и поездки по ним.
@@ -437,11 +459,15 @@ nonisolated struct CityStreets: Sendable {
                 return
             }
         }
+        mark("comuni")
         await rebuildRegions(index: index)
         guard !Task.isCancelled else { return }
+        mark("regions")
         await countVisits(tracks: tracks, ids: ids)
         guard !Task.isCancelled else { return }
+        mark("visits")
         status = .ready     // Places готов; дальше — только мои города
+        timings += " · READY +\(String(format: "%.1f", Date().timeIntervalSince(started)))"
 
         // 4. В первый раз «Мои города» — город, где больше всего поездок.
         if !UserDefaults.standard.bool(forKey: "citiesInitialized") {

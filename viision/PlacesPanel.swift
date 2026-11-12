@@ -46,6 +46,13 @@ struct PlacesPanel: View {
                 Text("Places").font(.title2.bold())
             }
             AreasStatusLine()
+            // ВРЕМЕННО: время этапов подготовки, чтобы найти, что тормозит.
+            if !areas.timings.isEmpty {
+                Text(areas.timings)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
         }
     }
 
