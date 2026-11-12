@@ -34,6 +34,7 @@ OpenStreetMap ─▶ Geofabrik ─▶ GitHub Actions: osmium tags-filter + build
                                    ▼
                      iPhone: Documents/Maps ─▶ Places: поездки по областям (RegionVisits)
                                             └▶ Cities: проценты улиц (StreetCoverage) ─▶ Documents/Areas/coverage.json
+                                                       └▶ Activities: тепловая карта моих городов (StreetHeat)
 
 Код: Xcode ─commit/push─▶ GitHub viision ─▶ Claude читает и присылает файлы целиком
 ```
@@ -51,7 +52,7 @@ OpenStreetMap ─▶ Geofabrik ─▶ GitHub Actions: osmium tags-filter + build
 | `Maps/province-<номер>.vpkg` | провинции моих городов: точные границы и улицы | GitHub, несколько МБ каждая |
 | `Areas/visits.json` | через какие коммуны и области выше прошла каждая поездка (считается один раз на поездку) | приложение |
 | `Areas/coverage.json` | посчитанные проценты (для каких поездок и какой версии данных) | приложение |
-| `Areas/covered-<номер>.json` | пройденные куски улиц города — для карты в Cities | приложение |
+| `Areas/covered-<номер>.json` | пройденные куски улиц города, число поездок по каждому и граница города — для Cities и тепловой карты в Activities | приложение |
 
 Лишнее в `Maps` (провинции убранных городов, старые `region-*.vpkg`) приложение удаляет само.
 
@@ -94,7 +95,8 @@ OpenStreetMap ─▶ Geofabrik ─▶ GitHub Actions: osmium tags-filter + build
 | `MapData.swift` | общий файл страны, файл коммун, файлы провинций, скачивание |
 | `Streets.swift` | улицы коммуны (VSTR) |
 | `Regions.swift` | области, «точка внутри», поездки по областям, контуры для карты |
-| `StreetCoverage.swift` | проценты улиц и пройденные куски для карты |
+| `StreetCoverage.swift` | проценты улиц, пройденные куски для карты и сколько поездок по каждому куску |
+| `StreetHeat.swift` | тепловая карта в Activities: обрезка сырых треков по границам моих городов, поездки рядом с нажатием |
 | `AreaStore.swift` | Places и Cities: все области, поездки по ним, мои города, порядок работы |
 | `Areas+Map.swift` | рамки и цвета областей |
 | `MapLibreView.swift` | карта MapLibre: подложка и поправки к ней, свои слои поверх, камера с отступом под панель |

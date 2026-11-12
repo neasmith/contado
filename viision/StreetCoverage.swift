@@ -4,6 +4,8 @@
 //
 //  Сколько улиц пройдено. Режем улицы на кусочки по 10 м и смотрим,
 //  проходил ли рядом трек и в ту же сторону. Правила — как в прототипе на Python.
+//  Заодно считаем, сколько разных поездок прошло по каждому кусочку, — это тепловая карта
+//  в Activities (StreetHeat.swift).
 //
 
 import Foundation
@@ -32,6 +34,7 @@ nonisolated struct TrackSample: Sendable {
     let latitude: Double
     let longitude: Double
     let bearing: Double      // направление движения в градусах
+    let ride: Int32          // номер поездки в списке: точки одной поездки идут подряд
 }
 
 nonisolated enum TrackSamples {
@@ -41,7 +44,7 @@ nonisolated enum TrackSamples {
         let shape = RegionShape(rings: region.rings)
         let margin = 0.001   // ≈ 100 м: точки чуть за границей тоже пригодятся
         var samples: [TrackSample] = []
-        for track in tracks {
+        for (ride, track) in tracks.enumerated() {
             let points = track.points
             for segment in track.analysis.segments where segment.kind == .bike || segment.kind == .walk {
                 guard segment.endIndex > segment.startIndex else { continue }
@@ -65,7 +68,7 @@ nonisolated enum TrackSamples {
                         let f = Double(i) / Double(n)
                         samples.append(TrackSample(latitude: a.latitude + (b.latitude - a.latitude) * f,
                                                    longitude: a.longitude + (b.longitude - a.longitude) * f,
-                                                   bearing: bearing))
+                                                   bearing: bearing, ride: Int32(ride)))
                     }
                 }
             }
@@ -98,6 +101,7 @@ nonisolated enum StreetCoverage {
     nonisolated struct Result: Sendable {
         let areas: [Int64: AreaCoverage]    // номер области → итог
         let covered: [[GeoPoint]]           // пройденные куски: линии из точек
+        let counts: [Int]                   // сколько поездок прошло по каждому куску (тот же порядок)
     }
 
     /// Покрытие одной коммуны и её кварталов.
@@ -194,7 +198,10 @@ nonisolated enum StreetCoverage {
 
         // 3. Точки треков. Кусочек пройден, если точка ближе 15 м
         //    и двигался вдоль него (разница направлений до 30°, в любую сторону).
-        var covered = [Bool](repeating: false, count: pieces.count)
+        //    Считаем разные поездки: точки одной поездки идут подряд, поэтому достаточно помнить,
+        //    какая поездка засчитала кусочек последней.
+        var rides = [UInt16](repeating: 0, count: pieces.count)
+        var lastRide = [Int32](repeating: -1, count: pieces.count)
         for sample in samples {
             let x = (sample.longitude - lon0) * kx
             let y = (sample.latitude - lat0) * ky
@@ -206,11 +213,12 @@ nonisolated enum StreetCoverage {
                     let c = gy * columns + gx
                     for k in cellStart[c]..<cellStart[c + 1] {
                         let index = Int(cellPieces[k])
-                        guard !covered[index] else { continue }
+                        guard lastRide[index] != sample.ride else { continue }
                         let piece = pieces[index]
                         guard distance(x, y, to: piece) <= tolerance,
                               angleDifference(sample.bearing, piece.bearing) <= maxAngle else { continue }
-                        covered[index] = true
+                        lastRide[index] = sample.ride
+                        if rides[index] < UInt16.max { rides[index] += 1 }
                     }
                 }
             }
@@ -225,7 +233,7 @@ nonisolated enum StreetCoverage {
         var districtStreetTotal: [Int: Double] = [:]
         var districtStreetCovered: [Int: Double] = [:]
         for (index, piece) in pieces.enumerated() {
-            let done = covered[index] ? piece.length : 0
+            let done = rides[index] > 0 ? piece.length : 0
             let s = Int(piece.street)
             comuneResult.total += piece.length
             comuneResult.covered += done
@@ -257,34 +265,43 @@ nonisolated enum StreetCoverage {
         }
 
         // 5. Пройденные куски для карты. Соседние пройденные кусочки, у которых конец одного —
-        //    начало другого, склеиваем в одну линию; лишние точки на прямых убираем.
+        //    начало другого и одинаковое число поездок, склеиваем в одну линию;
+        //    лишние точки на прямых убираем.
         var lines: [[GeoPoint]] = []
+        var counts: [Int] = []
         var run: [GeoPoint] = []
+        var runCount = 0
         var last: Piece?
         func point(_ x: Double, _ y: Double) -> GeoPoint {
             GeoPoint(latitude: y / ky + lat0, longitude: x / kx + lon0)
         }
         func finish() {
-            if run.count >= 2 { lines.append(LineSimplifier.simplify(run, tolerance: 1)) }
+            if run.count >= 2 {
+                lines.append(LineSimplifier.simplify(run, tolerance: 1))
+                counts.append(runCount)
+            }
             run = []
         }
         for (index, piece) in pieces.enumerated() {
-            guard covered[index] else {
+            let count = Int(rides[index])
+            guard count > 0 else {
                 finish()
                 last = nil
                 continue
             }
-            if let previous = last, abs(previous.bx - piece.ax) < 0.01, abs(previous.by - piece.ay) < 0.01 {
+            if let previous = last, count == runCount,
+               abs(previous.bx - piece.ax) < 0.01, abs(previous.by - piece.ay) < 0.01 {
                 run.append(point(piece.bx, piece.by))
             } else {
                 finish()
                 run = [point(piece.ax, piece.ay), point(piece.bx, piece.by)]
+                runCount = count
             }
             last = piece
         }
         finish()
 
-        return Result(areas: result, covered: lines)
+        return Result(areas: result, covered: lines, counts: counts)
     }
 
     /// Расстояние от точки до кусочка (до ближайшей точки отрезка), м.
@@ -315,10 +332,13 @@ nonisolated struct CoverageCache: Codable, Sendable {
 
 /// Пройденные куски улиц одного города: Documents/Areas/covered-<номер>.json.
 /// Как и проценты, помнит, для каких поездок и каких данных посчитаны.
+/// Для тепловой карты в Activities — ещё число поездок по каждому куску и граница города.
 nonisolated struct CoveredFile: Codable, Sendable {
     let trackIDs: [String]
     let dataVersion: String
     let lines: [[GeoPoint]]
+    let counts: [Int]?              // нет в файлах старых версий — тогда считаем заново
+    let border: [[GeoPoint]]?       // граница города, упрощённая до 10 м
 
     static func url(city: Int64) -> URL {
         URL.documentsDirectory.appending(path: "Areas/covered-\(city).json")
@@ -338,7 +358,7 @@ nonisolated struct CoveredFile: Codable, Sendable {
 
     /// Есть ли свежий файл для этих поездок и этих данных.
     static func isFresh(city: Int64, trackIDs: [String], dataVersion: String) -> Bool {
-        guard let file = load(city: city) else { return false }
+        guard let file = load(city: city), file.counts != nil, file.border != nil else { return false }
         return file.trackIDs == trackIDs && file.dataVersion == dataVersion
     }
 }

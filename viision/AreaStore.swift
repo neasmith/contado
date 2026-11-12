@@ -81,6 +81,13 @@ nonisolated struct CityStreets: Sendable {
     var cityCandidateID: Int64?
     /// Улицы открытого в Cities города (nil — город не открыт или его файл ещё не скачан).
     private(set) var cityStreets: CityStreets?
+    /// Тепловые карты городов: улицы, по которым ездил, и сколько поездок по каждой (StreetHeat.swift).
+    /// На карте — только города, которые сейчас в «Моих городах» (myHeat).
+    private(set) var heat: [Int64: CityHeat] = [:]
+    /// Растёт при каждом изменении тепловых карт — по нему карта понимает, что пора перерисовать.
+    private(set) var heatVersion = 0
+    /// Поездки для Activities без кусков внутри городов с тепловой картой: там вместо них улицы.
+    private(set) var outside: OutsidePieces?
 
     // Справочники, чтобы не перебирать тысячи областей на каждом шаге.
     private var byID: [Int64: Region] = [:]
@@ -102,6 +109,8 @@ nonisolated struct CityStreets: Sendable {
     /// Вся работа идёт одной задачей, которая живёт сама по себе:
     /// переключение режимов её не прерывает.
     @ObservationIgnored private var streetsTask: Task<Void, Never>?
+    @ObservationIgnored private var outsideTask: Task<Void, Never>?
+    @ObservationIgnored private var outsideKey = ""
     @ObservationIgnored private var pipeline: Task<Void, Never>?
     @ObservationIgnored private var pipelineIDs: [String] = []
     @ObservationIgnored private var tracks: [Track] = []
@@ -240,6 +249,10 @@ nonisolated struct CityStreets: Sendable {
         default: return nil
         }
     }
+
+    /// Тепловые карты моих городов — для карты в Activities.
+    var myHeat: [CityHeat] { cities.compactMap { heat[$0] } }
+    var heatKey: String { "\(heatVersion)-\(cities)" }
 
     func addCity(_ comune: Region) {
         guard comune.level == 8, !cities.contains(comune.id) else { return }
@@ -385,6 +398,11 @@ nonisolated struct CityStreets: Sendable {
     private func run(tracks: [Track], ids: [String]) async {
         let started = Date()
 
+        // 0. Тепловые карты моих городов — сразу из файлов, ещё до всех загрузок.
+        await loadHeat()
+        guard !Task.isCancelled else { return }
+        updateOutside()
+
         // 1. Общий файл страны: с телефона, а в первый раз — с GitHub.
         if index == nil {
             status = .loading
@@ -512,7 +530,7 @@ nonisolated struct CityStreets: Sendable {
             status = .calculating(done: number, total: todo.count)
             let districtIDs = children(of: city).filter { $0.level == 10 }.map(\.id)
             let outline = city
-            let result = await Task.detached { () -> [Int64: AreaCoverage]? in
+            let result = await Task.detached { () -> (areas: [Int64: AreaCoverage], heat: CityHeat)? in
                 guard let package = MapPackage(url: MapFiles.url(file)),
                       let full = package.areas(),
                       let exact = full.first(where: { $0.id == outline.id }),
@@ -520,13 +538,21 @@ nonisolated struct CityStreets: Sendable {
                 let districts = full.filter { districtIDs.contains($0.id) }
                 let samples = TrackSamples.make(from: tracks, inside: exact)
                 let computed = StreetCoverage.compute(comune: exact, districts: districts, ways: ways, samples: samples)
-                CoveredFile(trackIDs: ids, dataVersion: version, lines: computed.covered).save(city: outline.id)
-                return computed.areas
+                // Граница города — для обрезки сырых треков в Activities; 10 м на глаз не видно.
+                let border = exact.rings.map { LineSimplifier.simplify($0, tolerance: 10) }
+                CoveredFile(trackIDs: ids, dataVersion: version, lines: computed.covered,
+                            counts: computed.counts, border: border).save(city: outline.id)
+                let cityHeat = CityHeat(cityID: outline.id, lines: computed.covered, counts: computed.counts,
+                                        border: border)
+                return (areas: computed.areas, heat: cityHeat)
             }.value
             guard !Task.isCancelled else { return }
             if let result {
-                fresh.merge(result) { $1 }
+                fresh.merge(result.areas) { $1 }
                 coverage = fresh
+                heat[city.id] = result.heat
+                heatVersion += 1
+                updateOutside()
                 // Город открыт на карте — показываем новые пройденные куски.
                 if cityStreets?.cityID == city.id || cityFocus.flatMap(cityOf)?.id == city.id {
                     loadStreets(for: city, force: true)
@@ -541,6 +567,42 @@ nonisolated struct CityStreets: Sendable {
         status = .ready
         print("Areas: ready in \(String(format: "%.1f", Date().timeIntervalSince(started))) s, "
               + "\(cities.count) cities, \(todo.count) calculated")
+    }
+
+    // MARK: - Тепловая карта
+
+    /// Тепловые карты моих городов из сохранённых файлов. Если поездки с тех пор поменялись,
+    /// показываем пока старую — шаг 6 пересчитает город и заменит её.
+    private func loadHeat() async {
+        let missing = cities.filter { heat[$0] == nil }
+        guard !missing.isEmpty else { return }
+        let loaded = await Task.detached { () -> [CityHeat] in
+            missing.compactMap { id in CoveredFile.load(city: id).flatMap { CityHeat(cityID: id, file: $0) } }
+        }.value
+        guard !loaded.isEmpty else { return }
+        for item in loaded { heat[item.cityID] = item }
+        heatVersion += 1
+    }
+
+    /// Пересчитать куски поездок вне городов с тепловой картой (в фоне), если поменялись
+    /// поездки или тепловые карты.
+    private func updateOutside() {
+        let shown = myHeat
+        let key = "\(pipelineIDs.hashValue)-\(heatKey)"
+        guard key != outsideKey else { return }
+        outsideKey = key
+        outsideTask?.cancel()
+        guard !shown.isEmpty else {
+            outside = nil
+            return
+        }
+        let tracks = self.tracks
+        let borders = shown.map(\.border)
+        outsideTask = Task {
+            let pieces = await Task.detached { StreetHeat.outside(tracks: tracks, borders: borders) }.value
+            guard !Task.isCancelled else { return }
+            outside = OutsidePieces(key: key, pieces: pieces)
+        }
     }
 
     /// Общий файл: сохранённый, если он нового формата (с файлом коммун), иначе свежий с GitHub.

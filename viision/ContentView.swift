@@ -89,7 +89,10 @@ struct ContentView: View {
                                         outlines: areas.outlines,
                                         style: areaStyle(children),
                                         areasKey: areasKey(children),
-                                        streets: mapStreets),
+                                        streets: mapStreets,
+                                        heat: areas.myHeat,
+                                        heatKey: areas.heatKey,
+                                        outside: areas.outside),
                         camera: camera,
                         panel: mapPanel,
                         onTap: handleTap)
@@ -236,7 +239,13 @@ struct ContentView: View {
         let longitude = tap.coordinate.longitude
         switch mode {
         case .activities:
-            let found = store.tracks.filter { tap.trackIDs.contains($0.id) }
+            var found = store.tracks.filter { tap.trackIDs.contains($0.id) }
+            // Нажали на улицу тепловой карты: сырых треков там нет — ищем поездки рядом с точкой
+            // (не ближе 20 м: GPS ошибается, а по улице поездка могла пройти другой стороной).
+            if found.isEmpty, tap.onHeat {
+                found = StreetHeat.rides(nearLatitude: latitude, longitude: longitude, in: store.tracks,
+                                         radius: max(20, 22 * tap.metersPerPoint))
+            }
             if found.count == 1, let track = found.first {
                 ridesHere = nil
                 select(track)
