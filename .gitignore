@@ -1,0 +1,5 @@
+# Личные настройки Xcode у каждого свои — в репозиторий не кладём.
+# Общая схема запуска (xcshareddata) остаётся.
+xcuserdata/
+*.xcuserstate
+.DS_Store

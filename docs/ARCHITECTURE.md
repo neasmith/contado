@@ -12,7 +12,7 @@
 | Готовые файлы карты | `viision-data` → Releases → выпуск `italy` | `it-index.json`, `it-comuni.vpkg`, `province-<номер>.vpkg`; приложение качает их отсюда |
 | Источник карты | OpenStreetMap через Geofabrik (`italy-latest.osm.pbf`) | улицы и границы |
 | Источник поездок | Komoot (синхронизация) и файлы GPX из Komoot / Strava | Komoot — через его внутренний API (api.komoot.de), как komootgpx; файлы — через «Файлы» |
-| Карта на экране | MapLibre Native (пакет `maplibre-gl-native-distribution` 6.31) | подложка — стиль Positron от OpenFreeMap: бесплатно, без ключа |
+| Карта на экране | MapLibre Native (пакет `maplibre-gl-native-distribution` 6.31) | подложка — стиль Liberty от OpenFreeMap: бесплатно, без ключа. Поверх — две поправки (`BaseMapFixes`): дома под дорогами, паромы. Пока для сравнения переключаются ещё VersaTiles Colorful и OpenFreeMap Dark |
 | Названия городов | геокодер Apple (MKReverseGeocodingRequest) | автоназвания поездок |
 | Заметки | проект Claude «Exploring the city phone app» → `claude/engine-notes.md` | правила анализа, эталонные цифры, решения, план |
 
@@ -97,7 +97,7 @@ OpenStreetMap ─▶ Geofabrik ─▶ GitHub Actions: osmium tags-filter + build
 | `StreetCoverage.swift` | проценты улиц и пройденные куски для карты |
 | `AreaStore.swift` | Places и Cities: все области, поездки по ним, мои города, порядок работы |
 | `Areas+Map.swift` | рамки и цвета областей |
-| `MapLibreView.swift` | карта MapLibre: свои слои поверх подложки, камера с отступом под панель |
+| `MapLibreView.swift` | карта MapLibre: подложка и поправки к ней, свои слои поверх, камера с отступом под панель |
 | `PlacesPanel.swift` | режим Places: посещённые коммуны по областям; общая строка состояния |
 | `CitiesPanel.swift` | режим Cities: мои города, проценты улиц, кварталы, добавление города |
 

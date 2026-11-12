@@ -16,7 +16,7 @@ struct ContentView: View {
     @State private var selectedID: String?                       // выбранная поездка или nil
     @State private var focusedSegment: Int?                      // кусок, выбранный в хронологии
     @State private var ridesHere: [String]?                      // поездки под нажатием на карту
-    @AppStorage("baseMapStyle") private var baseStyleName = MapBaseStyle.positron.rawValue   // подложка карты
+    @AppStorage("baseMapStyle") private var baseStyleName = MapBaseStyle.liberty.rawValue   // подложка карты
     @State private var panelHeight: PresentationDetent = .medium
 
     private let panelSmall: PresentationDetent = .height(110)
@@ -112,7 +112,7 @@ struct ContentView: View {
     }
 
     private var baseStyle: MapBaseStyle {
-        MapBaseStyle(rawValue: baseStyleName) ?? .positron
+        MapBaseStyle(rawValue: baseStyleName) ?? .liberty     // убранные Positron и Bright → Liberty
     }
 
     /// ВРЕМЕННО: переключатель подложки, чтобы выбрать её на телефоне. Потом оставим одну.
