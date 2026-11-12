@@ -421,9 +421,17 @@ nonisolated struct CityStreets: Sendable {
         //    из файла, если все поездки там уже посчитаны. Places готов, пока грузятся границы коммун.
         if regions.isEmpty {
             let quick = index.areas.map(\.region)
-            let shapes = await Task.detached { AreaOutline.outlines(for: quick) }.value
+            mark("regions from index")
+            let waitStart = Date()
+            let (shapes, calc) = await Task.detached { () -> ([Int64: AreaOutline], Double) in
+                let began = Date()
+                let made = AreaOutline.outlines(for: quick)
+                return (made, Date().timeIntervalSince(began))
+            }.value
             guard !Task.isCancelled else { return }
-            mark("outlines")
+            let total = Date().timeIntervalSince(waitStart)
+            timings += " · outlines calc \(String(format: "%.2f", calc)) wait \(String(format: "%.2f", total - calc))"
+            lastMark = Date()
             setRegions(quick)
             outlines = shapes
             mark("list")

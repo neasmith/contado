@@ -48,7 +48,7 @@ struct PlacesPanel: View {
             AreasStatusLine()
             // ВРЕМЕННО: время этапов подготовки, чтобы найти, что тормозит.
             if !areas.timings.isEmpty {
-                Text(areas.timings)
+                Text(areas.timings + DebugTimes.shared.map + " · " + DebugTimes.shared.mainBlocked)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)

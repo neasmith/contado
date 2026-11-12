@@ -67,6 +67,42 @@ struct MapScene {
     }
 }
 
+// MARK: - ВРЕМЕННО: замеры
+
+/// ВРЕМЕННО: замеры для поиска тормозов — сколько карта занимает главный поток и
+/// насколько главный поток вообще бывает занят после запуска. Показывается в Places.
+@MainActor @Observable final class DebugTimes {
+    static let shared = DebugTimes()
+    var map = ""
+    var mainBlocked = ""
+    private let launched = Date()
+
+    private init() {
+        // Каждые 0,1 с просим главный поток отметиться. Если он отметился позже,
+        // значит, был занят — запоминаем самую долгую занятость за первые 20 секунд.
+        Task { @MainActor in
+            var last = Date()
+            var worst = 0.0
+            for _ in 0..<200 {
+                try? await Task.sleep(for: .milliseconds(100))
+                let now = Date()
+                let busy = now.timeIntervalSince(last) - 0.1
+                if busy > worst {
+                    worst = busy
+                    mainBlocked = "main busy max \(String(format: "%.2f", busy)) s at +\(String(format: "%.1f", now.timeIntervalSince(launched)))"
+                }
+                last = now
+            }
+        }
+    }
+
+    func note(_ label: String, since start: Date) {
+        let seconds = Date().timeIntervalSince(start)
+        guard seconds >= 0.02 else { return }
+        map += " · \(label) \(String(format: "%.2f", seconds)) at +\(String(format: "%.1f", Date().timeIntervalSince(launched)))"
+    }
+}
+
 // MARK: - Карта
 
 struct MapLibreView: UIViewRepresentable {
@@ -80,6 +116,7 @@ struct MapLibreView: UIViewRepresentable {
     func makeCoordinator() -> MapCoordinator { MapCoordinator() }
 
     func makeUIView(context: Context) -> MLNMapView {
+        _ = DebugTimes.shared       // ВРЕМЕННО: запускаем замеры с самого начала
         let view = MLNMapView(frame: .zero, styleURL: Self.styleURL)
         view.delegate = context.coordinator
         view.isPitchEnabled = false
@@ -146,7 +183,9 @@ final class MapCoordinator: NSObject {
 
     fileprivate func styleLoaded(_ style: MLNStyle) {
         self.style = style
+        let began = Date()
         MapLayers.add(to: style)
+        DebugTimes.shared.note("map layers", since: began)
         drawnTracks = nil
         drawnSelection = nil
         drawnFocused = nil
@@ -161,10 +200,17 @@ final class MapCoordinator: NSObject {
     // MARK: Рисование
 
     private func draw(_ scene: MapScene, in style: MLNStyle) {
+        let drawBegan = Date()
+        defer { DebugTimes.shared.note("map draw", since: drawBegan) }
         let tracksChanged = drawnTracks != scene.tracksKey
         if tracksChanged {
             drawnTracks = scene.tracksKey
-            set(MapLayers.tracks, MapShapes.lines(scene.tracks.map { (track: $0.id, pieces: $0.mapPieces) }), in: style)
+            let began = Date()
+            let shape = MapShapes.lines(scene.tracks.map { (track: $0.id, pieces: $0.mapPieces) })
+            DebugTimes.shared.note("rides shapes", since: began)
+            let handOver = Date()
+            set(MapLayers.tracks, shape, in: style)
+            DebugTimes.shared.note("rides to map", since: handOver)
         }
 
         let selected = scene.tracks.first { $0.id == scene.selectedID }
