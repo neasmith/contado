@@ -12,7 +12,7 @@
 | Готовые файлы карты | `viision-data` → Releases → выпуск `italy` | `it-index.json`, `it-comuni.vpkg`, `province-<номер>.vpkg`; приложение качает их отсюда |
 | Источник карты | OpenStreetMap через Geofabrik (`italy-latest.osm.pbf`) | улицы и границы |
 | Источник поездок | Komoot (синхронизация) и файлы GPX из Komoot / Strava | Komoot — через его внутренний API (api.komoot.de), как komootgpx; файлы — через «Файлы» |
-| Карта на экране | MapLibre Native (пакет `maplibre-gl-native-distribution` 6.31) | подложка — стиль Liberty от OpenFreeMap: бесплатно, без ключа. Поверх — две поправки (`BaseMapFixes`): дома под дорогами, паромы. Пока для сравнения переключаются ещё VersaTiles Colorful и OpenFreeMap Dark |
+| Карта на экране | MapLibre Native (пакет `maplibre-gl-native-distribution` 6.31) | подложка — стиль Liberty от OpenFreeMap: бесплатно, без ключа. Поверх — две поправки (`BaseMapFixes`): дома под дорогами, паромы с приближения региона |
 | Названия городов | геокодер Apple (MKReverseGeocodingRequest) | автоназвания поездок |
 | Заметки | проект Claude «Exploring the city phone app» → `claude/engine-notes.md` | правила анализа, эталонные цифры, решения, план |
 

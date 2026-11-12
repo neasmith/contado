@@ -34,39 +34,10 @@ struct MapTap {
     let trackIDs: [String]
 }
 
-/// Подложка карты. Все — бесплатные и без ключа.
-/// ВРЕМЕННО переключаются кнопкой на карте, чтобы сравнить на телефоне; потом оставим одну.
-enum MapBaseStyle: String, CaseIterable {
-    case liberty       // OpenFreeMap Liberty: цветная, как обычная туристическая карта
-    case versatiles    // VersaTiles Colorful: другой сервер и своя схема данных (Shortbread)
-    case dark          // OpenFreeMap Dark: тёмная
-
-    var url: URL {
-        switch self {
-        case .liberty: return URL(string: "https://tiles.openfreemap.org/styles/liberty")!
-        case .versatiles: return URL(string: "https://tiles.versatiles.org/assets/styles/colorful/style.json")!
-        case .dark: return URL(string: "https://tiles.openfreemap.org/styles/dark")!
-        }
-    }
-
-    var title: String {
-        switch self {
-        case .liberty: return "Liberty"
-        case .versatiles: return "VersaTiles"
-        case .dark: return "Dark"
-        }
-    }
-
-    /// Тёмная подложка: обводки и тени рельефа нужны другие.
-    var isDark: Bool { self == .dark }
-
-    /// Жирный шрифт для наших подписей — из тех, что раздаёт сервер подложки (названия у них разные).
-    var boldFont: String { self == .versatiles ? "noto_sans_bold" : "Noto Sans Bold" }
-
-    var next: MapBaseStyle {
-        let all = Self.allCases
-        return all[(all.firstIndex(of: self)! + 1) % all.count]
-    }
+/// Подложка карты: стиль Liberty от OpenFreeMap — бесплатно, без ключа и без лимитов.
+/// Выбрали на телефоне из Positron, Bright, Liberty, VersaTiles Colorful и OpenFreeMap Dark.
+enum MapBase {
+    static let styleURL = URL(string: "https://tiles.openfreemap.org/styles/liberty")!
 }
 
 /// Высота панели снизу: от неё зависит, сколько места оставить камере.
@@ -109,13 +80,11 @@ struct MapLibreView: UIViewRepresentable {
     let camera: MapCameraTarget
     let panel: MapPanel
     let onTap: (MapTap) -> Void
-    let baseStyle: MapBaseStyle
 
     func makeCoordinator() -> MapCoordinator { MapCoordinator() }
 
     func makeUIView(context: Context) -> MLNMapView {
-        let view = MLNMapView(frame: .zero, styleURL: baseStyle.url)
-        context.coordinator.baseStyle = baseStyle
+        let view = MLNMapView(frame: .zero, styleURL: MapBase.styleURL)
         view.delegate = context.coordinator
         view.isPitchEnabled = false
         view.logoView.isHidden = true
@@ -143,7 +112,6 @@ struct MapLibreView: UIViewRepresentable {
 
     func updateUIView(_ view: MLNMapView, context: Context) {
         context.coordinator.onTap = onTap
-        context.coordinator.switchBase(to: baseStyle)
         context.coordinator.update(scene: scene, camera: camera, panel: panel)
     }
 }
@@ -153,7 +121,6 @@ struct MapLibreView: UIViewRepresentable {
 final class MapCoordinator: NSObject {
     weak var mapView: MLNMapView?
     var onTap: ((MapTap) -> Void)?
-    var baseStyle: MapBaseStyle = .liberty
 
     private var style: MLNStyle?
     private var scene: MapScene?
@@ -181,18 +148,10 @@ final class MapCoordinator: NSObject {
         move(to: camera)
     }
 
-    /// Сменить подложку. Наши слои пропадут вместе со старой — добавятся заново, когда новая загрузится.
-    func switchBase(to newStyle: MapBaseStyle) {
-        guard newStyle != baseStyle, let mapView else { return }
-        baseStyle = newStyle
-        style = nil
-        mapView.styleURL = newStyle.url
-    }
-
     fileprivate func styleLoaded(_ style: MLNStyle) {
         self.style = style
-        BaseMapFixes.apply(to: style, dark: baseStyle.isDark)
-        MapLayers.add(to: style, base: baseStyle)
+        BaseMapFixes.apply(to: style)
+        MapLayers.add(to: style)
         drawnTracks = nil
         drawnSelection = nil
         drawnFocused = nil
@@ -355,11 +314,8 @@ enum MapLayers {
         return NSExpression(mglJSONObject: json)
     }()
 
-    /// На тёмной подложке обводки тёмные, подписи светлые, тени рельефа гуще.
-    static func add(to style: MLNStyle, base: MapBaseStyle) {
-        let dark = base.isDark
-        addRelief(to: style, dark: dark)
-        let casingColor = dark ? UIColor(white: 0.08, alpha: 1) : UIColor.white
+    static func add(to style: MLNStyle) {
+        addRelief(to: style)
 
         var sources: [String: MLNShapeSource] = [:]
         for id in [tracks, selected, focused, stops, stopFocus, areaFill, areaLine, areaFocus, areaLabels,
@@ -390,9 +346,9 @@ enum MapLayers {
             insert(layer)
         }
         if let source = sources[tracks] {
-            // Обводка под поездками (на светлой подложке белая) — чтобы они читались, как в Komoot.
+            // Белая обводка под поездками — чтобы они читались на подложке, как в Komoot.
             let casing = line("\(tracks)-casing", source, thin: false)
-            casing.lineColor = NSExpression(forConstantValue: casingColor)
+            casing.lineColor = NSExpression(forConstantValue: UIColor.white)
             casing.lineWidth = byZoom([5: 3, 10: 4.5, 14: 7, 17: 10])
             insert(casing)
             insert(line("\(tracks)-thick", source, thin: false))
@@ -401,7 +357,7 @@ enum MapLayers {
         // Улицы: чем ближе карта, тем линии толще.
         if let source = sources[streetsAll] {
             let layer = line(streetsAll, source, thin: nil)
-            layer.lineColor = NSExpression(forConstantValue: UIColor(white: dark ? 0.7 : 0.45, alpha: 0.55))
+            layer.lineColor = NSExpression(forConstantValue: UIColor(white: 0.45, alpha: 0.55))
             layer.lineWidth = byZoom([12: 0.6, 15: 1.2, 18: 3])
             insert(layer)
         }
@@ -424,7 +380,7 @@ enum MapLayers {
         }
         if let source = sources[selected] {
             let casing = line("\(selected)-casing", source, thin: false)
-            casing.lineColor = NSExpression(forConstantValue: casingColor)
+            casing.lineColor = NSExpression(forConstantValue: UIColor.white)
             casing.lineWidth = byZoom([5: 5, 10: 6.5, 14: 9, 17: 13])
             insert(casing)
             let thick = line("\(selected)-thick", source, thin: false)
@@ -452,10 +408,10 @@ enum MapLayers {
         if let source = sources[areaLabels] {
             let layer = MLNSymbolStyleLayer(identifier: areaLabels, source: source)
             layer.text = NSExpression(forKeyPath: "name")
-            layer.textFontNames = NSExpression(forConstantValue: [base.boldFont])
+            layer.textFontNames = NSExpression(forConstantValue: ["Noto Sans Bold"])
             layer.textFontSize = NSExpression(forConstantValue: 12)
-            layer.textColor = NSExpression(forConstantValue: UIColor(white: dark ? 0.92 : 0.15, alpha: 1))
-            layer.textHaloColor = NSExpression(forConstantValue: dark ? UIColor.black : UIColor.white)
+            layer.textColor = NSExpression(forConstantValue: UIColor(white: 0.15, alpha: 1))
+            layer.textHaloColor = NSExpression(forConstantValue: UIColor.white)
             layer.textHaloWidth = NSExpression(forConstantValue: 1.5)
             addOnTop(layer)
         }
@@ -479,7 +435,7 @@ enum MapLayers {
 
     /// Тени склонов. Лёгкие, чтобы не спорили с треками: видно, где начинаются холмы.
     /// Кладём над водой и лесами подложки, но под реками, домами и дорогами.
-    private static func addRelief(to style: MLNStyle, dark: Bool) {
+    private static func addRelief(to style: MLNStyle) {
         guard style.layer(withIdentifier: relief) == nil else { return }
         let sourceID = "\(relief)-dem"
         let source: MLNSource
@@ -500,17 +456,13 @@ enum MapLayers {
         layer.hillshadeExaggeration = NSExpression(forConstantValue: 0.35)
         // Цвета теней и света здесь — списки (по одному на источник света), а не один цвет:
         // один цвет карта не принимает и приложение падает.
-        // На тёмной подложке светлые склоны почти не подсвечиваем — иначе карта «пылит».
-        layer.hillshadeShadowColor = NSExpression(forConstantValue: [dark ? UIColor(white: 0, alpha: 0.5)
-                                                                          : UIColor(white: 0.2, alpha: 0.35)])
-        layer.hillshadeHighlightColor = NSExpression(forConstantValue: [UIColor(white: 1, alpha: dark ? 0.06 : 0.25)])
-        layer.hillshadeAccentColor = NSExpression(forConstantValue: UIColor(white: dark ? 0 : 0.3, alpha: 0.15))
-        // Под реками, дорогами и домами, но над лесами и полями — так в любой из подложек.
-        // Названия слоёв данных — из обеих схем: OpenMapTiles (OpenFreeMap) и Shortbread (VersaTiles).
+        layer.hillshadeShadowColor = NSExpression(forConstantValue: [UIColor(white: 0.2, alpha: 0.35)])
+        layer.hillshadeHighlightColor = NSExpression(forConstantValue: [UIColor(white: 1, alpha: 0.25)])
+        layer.hillshadeAccentColor = NSExpression(forConstantValue: UIColor(white: 0.3, alpha: 0.15))
+        // Под реками, дорогами и домами подложки, но над лесами и полями.
         let anchor = style.layers.first { layer in
             guard let vector = layer as? MLNVectorStyleLayer else { return false }
-            return BaseMapFixes.waterLines.union(BaseMapFixes.roads).union(BaseMapFixes.buildings)
-                .contains(vector.sourceLayerIdentifier ?? "")
+            return ["waterway", "transportation", "building"].contains(vector.sourceLayerIdentifier ?? "")
         }
         if let anchor {
             style.insertLayer(layer, below: anchor)
@@ -535,7 +487,7 @@ enum MapLayers {
     }
 
     /// Толщина линии, плавно растущая с приближением карты: [уровень приближения: толщина].
-    private static func byZoom(_ stops: [Double: Double]) -> NSExpression {
+    static func byZoom(_ stops: [Double: Double]) -> NSExpression {
         var json: [Any] = ["interpolate", ["linear"], ["zoom"]]
         for zoom in stops.keys.sorted() {
             json.append(zoom)
@@ -578,22 +530,21 @@ enum MapLayers {
 
 // MARK: - Поправки к подложкам
 
-/// Поправки к чужим стилям: сразу после загрузки подложки, до наших слоёв.
+/// Поправки к стилю Liberty: сразу после загрузки подложки, до наших слоёв.
 enum BaseMapFixes {
-    /// Слои данных подложки по смыслу — в двух схемах:
-    /// OpenMapTiles (OpenFreeMap: Liberty, Dark) и Shortbread (VersaTiles).
-    static let waterLines: Set<String> = ["waterway", "water_lines"]
-    static let roads: Set<String> = ["transportation", "streets", "street_polygons", "bridges"]
-    static let buildings: Set<String> = ["building", "buildings"]
     static let ferries = "v-ferries"
 
-    static func apply(to style: MLNStyle, dark: Bool) {
+    static func apply(to style: MLNStyle) {
         buildingsUnderRoads(in: style)
-        addFerries(to: style, dark: dark)
+        addFerries(to: style)
     }
 
     private static func sourceLayer(_ layer: MLNStyleLayer) -> String {
         (layer as? MLNVectorStyleLayer)?.sourceLayerIdentifier ?? ""
+    }
+
+    private static func firstRoad(in style: MLNStyle) -> MLNStyleLayer? {
+        style.layers.first { sourceLayer($0) == "transportation" }
     }
 
     /// В Liberty на приближениях 13–14 дома нарисованы поверх дорог. А дома в плотном центре
@@ -601,17 +552,19 @@ enum BaseMapFixes {
     /// Переносим плоские слои домов под первый слой дорог, как в остальных стилях.
     private static func buildingsUnderRoads(in style: MLNStyle) {
         let layers = style.layers
-        guard let roadIndex = layers.firstIndex(where: { roads.contains(sourceLayer($0)) }) else { return }
+        guard let roadIndex = layers.firstIndex(where: { sourceLayer($0) == "transportation" }) else { return }
         let road = layers[roadIndex]
-        for layer in layers[roadIndex...] where layer is MLNFillStyleLayer && buildings.contains(sourceLayer(layer)) {
+        for layer in layers[roadIndex...] where layer is MLNFillStyleLayer && sourceLayer(layer) == "building" {
             style.removeLayer(layer)
             style.insertLayer(layer, below: road)
         }
     }
 
-    /// Паромы голубым пунктиром, как в Bright. В Liberty и Dark их нет, в VersaTiles есть свои.
+    /// Паромы голубым пунктиром, как в стиле Bright (в Liberty их нет).
+    /// На карте всей страны их не видно — иначе море превращается в паутину из прямых линий;
+    /// проявляются плавно, когда приближаешь до уровня региона.
     /// Одна простая линия из тех же уже скачанных данных — телефону это ничего не стоит.
-    private static func addFerries(to style: MLNStyle, dark: Bool) {
+    private static func addFerries(to style: MLNStyle) {
         guard style.layer(withIdentifier: ferries) == nil,
               let source = style.source(withIdentifier: "openmaptiles"),
               !style.layers.contains(where: { $0.identifier.localizedCaseInsensitiveContains("ferry") })
@@ -619,14 +572,15 @@ enum BaseMapFixes {
         let layer = MLNLineStyleLayer(identifier: ferries, source: source)
         layer.sourceLayerIdentifier = "transportation"
         layer.predicate = NSPredicate(format: "%K == %@", "class", "ferry")
-        layer.lineColor = NSExpression(forConstantValue: dark
-            ? UIColor(red: 0.3, green: 0.45, blue: 0.55, alpha: 1)
-            : UIColor(red: 108 / 255, green: 159 / 255, blue: 182 / 255, alpha: 1))
-        layer.lineWidth = NSExpression(forConstantValue: 1.1)
+        layer.minimumZoomLevel = 6
+        layer.lineColor = NSExpression(forConstantValue:
+            UIColor(red: 108 / 255, green: 159 / 255, blue: 182 / 255, alpha: 1))
+        layer.lineOpacity = MapLayers.byZoom([6: 0, 8: 0.8, 11: 1])
+        layer.lineWidth = MapLayers.byZoom([6: 0.8, 10: 1.1, 14: 1.6])
         layer.lineDashPattern = NSExpression(forConstantValue: [2, 2])
         layer.lineJoin = NSExpression(forConstantValue: "round")
         // Над водой, под дорогами.
-        if let road = style.layers.first(where: { roads.contains(sourceLayer($0)) }) {
+        if let road = firstRoad(in: style) {
             style.insertLayer(layer, below: road)
         } else {
             style.addLayer(layer)
