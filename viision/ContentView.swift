@@ -44,9 +44,13 @@ struct ContentView: View {
             .onChange(of: areas.cities) {
                 if mode == .cities { resetCamera() }
             }
-            // Загрузились границы — у областей появились контуры.
-            .onChange(of: areas.outlines.count) {
+            // Области собраны заново (появились или поменялись границы) — камера летит к ним.
+            .onChange(of: areas.regionsVersion) {
                 if mode != .activities { resetCamera() }
+            }
+            // Ленивая подготовка: контуры только для того, что сейчас на карте.
+            .onChange(of: shownAreasKey, initial: true) {
+                if mode != .activities { areas.ensureOutlines(for: shownAreas) }
             }
             // Загрузка или импорт закончились — показываем всё и сразу, в фоне, готовим Places и Cities,
             // чтобы к моменту, когда их откроют, всё было посчитано.
@@ -159,6 +163,18 @@ struct ContentView: View {
             let city = areas.cityOf(focus) ?? focus
             return areas.children(of: city).filter { $0.level == 10 }
         }
+    }
+
+    /// Области на карте сейчас: выбранная и её части.
+    private var shownAreas: [Region] {
+        mapChildren + [mapFocus].compactMap { $0 }
+    }
+
+    /// Короткий признак того, что на карте другие области (или их границы поменялись).
+    private var shownAreasKey: String {
+        let children = mapChildren
+        return "\(mode)-\(mapFocus?.id ?? 0)-\(children.count)-\(children.first?.id ?? 0)-\(children.last?.id ?? 0)"
+            + "-\(areas.regionsVersion)-\(areas.outlines.count)"
     }
 
     /// Places: посещённые части — цветом. Cities: список городов — одним цветом,

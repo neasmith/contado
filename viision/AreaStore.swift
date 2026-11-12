@@ -50,8 +50,12 @@ nonisolated struct CityStreets: Sendable {
     var downloadError: String?
     /// Все области с контурами (у кварталов — только в скачанных провинциях).
     private(set) var regions: [Region] = []
-    /// Упрощённые контуры и точки подписей для карты.
+    /// Упрощённые контуры и точки подписей для карты. Готовятся лениво: сразу — только страна,
+    /// регионы и провинции (их около 130), а коммуны и кварталы — когда их показывают (ensureOutlines).
     private(set) var outlines: [Int64: AreaOutline] = [:]
+    /// Растёт, когда области собраны заново (поменялись границы) — по нему камера и карта
+    /// понимают, что пора обновиться.
+    private(set) var regionsVersion = 0
     /// Номер области → сколько поездок через неё прошло.
     private(set) var visits: [Int64: Int] = [:]
     /// Номер страны, региона или провинции → посещённые коммуны.
@@ -87,6 +91,8 @@ nonisolated struct CityStreets: Sendable {
     @ObservationIgnored private var packageAreas: [Int64: [Region]] = [:]   // провинция → её коммуны и кварталы
     @ObservationIgnored private var visitsKey = ""
     @ObservationIgnored private var regionsKey = ""
+    @ObservationIgnored private var pendingOutlines: Set<Int64> = []      // контуры, которые сейчас готовятся
+    @ObservationIgnored private var lastPackageIDs: Set<Int64> = []       // области из файлов провинций
     /// Части областей для Places уже посчитаны: у Италии это тысячи коммун, сортировать их на каждом кадре дорого.
     @ObservationIgnored private var partsCache: [String: [Region]] = [:]
     /// Рамки контуров для нажатий на карту и список всех коммун — считаем один раз.
@@ -302,14 +308,31 @@ nonisolated struct CityStreets: Sendable {
         }
     }
 
-    /// Какая из областей под точкой (нажатие на карту). Проверяем по тем же контурам, что нарисованы.
-    /// Сначала грубо — по рамке вокруг контура, потом точно — внутри ли контура.
+    /// Подготовить контуры для карты тем областям, которые сейчас на экране (ленивая подготовка).
+    /// Считается в фоне; готовые контуры запоминаются и второй раз не считаются.
+    func ensureOutlines(for areas: [Region]) {
+        let missing = areas.filter { $0.hasShape && outlines[$0.id] == nil && !pendingOutlines.contains($0.id) }
+        guard !missing.isEmpty else { return }
+        let ids = Set(missing.map(\.id))
+        pendingOutlines.formUnion(ids)
+        let version = regionsVersion
+        Task {
+            let made = await Task.detached { AreaOutline.outlines(for: missing) }.value
+            pendingOutlines.subtract(ids)
+            // Пока считали, области собрали заново — эти контуры устарели, их попросят снова.
+            guard version == regionsVersion else { return }
+            outlines.merge(made) { $1 }
+        }
+    }
+
+    /// Какая из областей под точкой (нажатие на карту). Проверяем по границам самих областей,
+    /// поэтому для этого не нужно рисовать все коммуны. Сначала грубо — по рамке, потом точно.
     func area(at latitude: Double, _ longitude: Double, among areas: [Region]) -> Region? {
-        for area in areas {
-            guard let outline = outlines[area.id], let box = outlineBox(area.id),
+        for area in areas where area.hasShape {
+            guard let box = shapeBox(area),
                   latitude >= box.minLatitude, latitude <= box.maxLatitude,
                   longitude >= box.minLongitude, longitude <= box.maxLongitude else { continue }
-            if RegionShape(rings: outline.rings).contains(latitude: latitude, longitude: longitude) {
+            if RegionShape(rings: area.rings).contains(latitude: latitude, longitude: longitude) {
                 return area
             }
         }
@@ -324,10 +347,10 @@ nonisolated struct CityStreets: Sendable {
 
     var cityCandidate: Region? { cityCandidateID.flatMap { byID[$0] } }
 
-    private func outlineBox(_ id: Int64) -> GeoBox? {
-        if let cached = boxCache[id] { return cached }
-        guard let outline = outlines[id], let box = GeoBox(around: outline.rings.joined()) else { return nil }
-        boxCache[id] = box
+    private func shapeBox(_ area: Region) -> GeoBox? {
+        if let cached = boxCache[area.id] { return cached }
+        guard let box = GeoBox(around: area.rings.joined()) else { return nil }
+        boxCache[area.id] = box
         return box
     }
 
@@ -387,10 +410,15 @@ nonisolated struct CityStreets: Sendable {
             guard !Task.isCancelled else { return }
             setRegions(quick)
             outlines = shapes
-            boxCache = [:]
             await countVisits(tracks: tracks, ids: ids, allowCounting: false)
             guard !Task.isCancelled else { return }
             if !visitsKey.isEmpty { status = .ready }
+            // Проценты улиц моих городов — тоже сразу из сохранённого, если поездки те же.
+            let version = index.date
+            if let saved = await Task.detached(operation: { CoverageFile.load() }).value,
+               saved.dataVersion == version, saved.trackIDs == ids, coverage.isEmpty {
+                coverage = saved.areas
+            }
         }
 
         // 3. Границы всех коммун (тяжелее), все области с контурами и поездки по ним.
@@ -531,12 +559,24 @@ nonisolated struct CityStreets: Sendable {
         let comuni = comuniShapes
         let packages = packageAreas
         let all = await Task.detached { MapLoader.regions(index: index, comuni: comuni, packageAreas: packages) }.value
-        let shapes = await Task.detached { AreaOutline.outlines(for: all) }.value
         guard !Task.isCancelled else { return }
+
+        // Контуры не готовим заново для всей Италии. Страна, регионы и провинции готовы с запуска;
+        // у коммун и кварталов, чьи границы поменялись (подгрузился или убран файл провинции),
+        // старые контуры выбрасываем — они подготовятся заново, когда их покажут.
+        let packageIDs = Set(packages.values.flatMap { $0.map(\.id) })
+        let changed = packageIDs.union(lastPackageIDs)
+        var kept = outlines.filter { !changed.contains($0.key) }
+        let top = all.filter { $0.level <= 6 && kept[$0.id] == nil }
+        if !top.isEmpty {
+            let made = await Task.detached { AreaOutline.outlines(for: top) }.value
+            guard !Task.isCancelled else { return }
+            kept.merge(made) { $1 }
+        }
         setRegions(all)
-        outlines = shapes
-        boxCache = [:]
+        outlines = kept
         regionsKey = key
+        lastPackageIDs = packageIDs
     }
 
     /// Поездки по областям и посещённые коммуны.
@@ -602,6 +642,8 @@ nonisolated struct CityStreets: Sendable {
     /// Запоминаем области и строим справочники.
     private func setRegions(_ all: [Region]) {
         regions = all
+        regionsVersion += 1
+        boxCache = [:]
         partsCache = [:]
         allComuni = nil
         byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
