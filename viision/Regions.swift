@@ -134,11 +134,54 @@ nonisolated struct RegionShape: Sendable {
 
 nonisolated enum RegionVisits {
     /// Сколько поездок прошло через каждую область. Считаем только велосипед и пешком.
-    /// Областей тысячи, поэтому сначала раскладываем их по клеткам 0,1° × 0,1°:
-    /// для точки трека проверяем только области своей клетки.
     static func count(tracks: [Track], regions: [Region]) -> [Int64: Int] {
-        let shaped = regions.filter(\.hasShape)
+        var result: [Int64: Int] = [:]
+        for ids in perTrack(tracks: tracks, regions: regions).values {
+            for id in ids { result[id, default: 0] += 1 }
+        }
+        return result
+    }
+
+    /// Через какие области прошла каждая поездка: номер поездки → номера областей
+    /// (у поездки без велосипеда и пешком — пустой список, но она всё равно в ответе).
+    /// Областей тысячи, поэтому: 1) берём только те, чья рамка задевает рамку поездок;
+    /// 2) раскладываем их по клеткам 0,1° × 0,1° — для точки трека проверяем только области своей клетки.
+    static func perTrack(tracks: [Track], regions: [Region]) -> [String: [Int64]] {
+        // Рамка всех точек, которые считаем.
+        var minLat = 90.0, maxLat = -90.0, minLon = 180.0, maxLon = -180.0
+        for track in tracks {
+            for segment in track.analysis.segments where segment.kind == .bike || segment.kind == .walk {
+                for k in segment.startIndex...segment.endIndex {
+                    let point = track.points[k]
+                    minLat = min(minLat, point.latitude)
+                    maxLat = max(maxLat, point.latitude)
+                    minLon = min(minLon, point.longitude)
+                    maxLon = max(maxLon, point.longitude)
+                }
+            }
+        }
+        var result: [String: [Int64]] = [:]
+        for track in tracks { result[track.id] = [] }
+        guard minLat <= maxLat else { return result }
+
+        // Только области, которые могут задеть поездки.
+        var shaped: [Region] = []
+        for region in regions where region.hasShape {
+            var rLat0 = 90.0, rLat1 = -90.0, rLon0 = 180.0, rLon1 = -180.0
+            for ring in region.rings {
+                for p in ring {
+                    rLat0 = min(rLat0, p.latitude)
+                    rLat1 = max(rLat1, p.latitude)
+                    rLon0 = min(rLon0, p.longitude)
+                    rLon1 = max(rLon1, p.longitude)
+                }
+            }
+            if rLat1 >= minLat && rLat0 <= maxLat && rLon1 >= minLon && rLon0 <= maxLon {
+                shaped.append(region)
+            }
+        }
         let shapes = shaped.map { RegionShape(rings: $0.rings) }
+
         let cell = 0.1
         func key(_ row: Int, _ column: Int) -> Int64 { Int64(row) << 32 | Int64(UInt32(bitPattern: Int32(column))) }
         var grid: [Int64: [Int]] = [:]
@@ -150,7 +193,6 @@ nonisolated enum RegionVisits {
             }
         }
 
-        var result: [Int64: Int] = [:]
         for track in tracks {
             var visited = Set<Int>()   // индексы областей, где поездка уже была
             for segment in track.analysis.segments where segment.kind == .bike || segment.kind == .walk {
@@ -165,11 +207,32 @@ nonisolated enum RegionVisits {
                     }
                 }
             }
-            for index in visited {
-                result[shaped[index].id, default: 0] += 1
-            }
+            result[track.id] = visited.map { shaped[$0].id }.sorted()
         }
         return result
+    }
+}
+
+/// Через какие коммуны и области выше прошла каждая поездка: Documents/Areas/visits.json.
+/// Считается один раз на поездку; заново — только когда обновились данные карты.
+nonisolated struct VisitsFile: Codable, Sendable {
+    var dataVersion: String
+    var rides: [String: [Int64]]
+
+    static var url: URL { URL.documentsDirectory.appending(path: "Areas/visits.json") }
+
+    /// Сохранённые поездки, если файл для этих же данных карты.
+    static func load(dataVersion: String) -> [String: [Int64]] {
+        guard let data = try? Data(contentsOf: url),
+              let file = try? JSONDecoder().decode(VisitsFile.self, from: data),
+              file.dataVersion == dataVersion else { return [:] }
+        return file.rides
+    }
+
+    func save() {
+        try? FileManager.default.createDirectory(at: Self.url.deletingLastPathComponent(),
+                                                 withIntermediateDirectories: true)
+        try? JSONEncoder().encode(self).write(to: Self.url, options: .atomic)
     }
 }
 

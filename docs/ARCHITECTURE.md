@@ -48,6 +48,7 @@ OpenStreetMap ─▶ Geofabrik ─▶ GitHub Actions: osmium tags-filter + build
 | `Maps/it-index.json` | общий файл Италии | GitHub, ~2,3 МБ |
 | `Maps/it-comuni.vpkg` | упрощённые границы всех коммун (для Places) | GitHub, ~3 МБ |
 | `Maps/province-<номер>.vpkg` | провинции моих городов: точные границы и улицы | GitHub, несколько МБ каждая |
+| `Areas/visits.json` | через какие коммуны и области выше прошла каждая поездка (считается один раз на поездку) | приложение |
 | `Areas/coverage.json` | посчитанные проценты (для каких поездок и какой версии данных) | приложение |
 | `Areas/covered-<номер>.json` | пройденные куски улиц города — для карты в Cities | приложение |
 

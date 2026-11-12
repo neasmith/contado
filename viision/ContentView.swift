@@ -48,9 +48,13 @@ struct ContentView: View {
             .onChange(of: areas.outlines.count) {
                 if mode != .activities { resetCamera() }
             }
-            // Загрузка или импорт закончились — показываем всё.
+            // Загрузка или импорт закончились — показываем всё и сразу, в фоне, готовим Places и Cities,
+            // чтобы к моменту, когда их откроют, всё было посчитано.
             .onChange(of: store.isBusy) {
-                if !store.isBusy { resetCamera() }
+                if !store.isBusy {
+                    resetCamera()
+                    areas.start(tracks: store.tracks)
+                }
             }
             // Поездку удалили: снимаем выбор, если удалили выбранную, и показываем всё.
             .onChange(of: store.tracks.count) {
@@ -58,7 +62,10 @@ struct ContentView: View {
                     selectedID = nil
                     focusedSegment = nil
                 }
-                if !store.isBusy { resetCamera() }
+                if !store.isBusy {
+                    resetCamera()
+                    areas.start(tracks: store.tracks)
+                }
             }
     }
 

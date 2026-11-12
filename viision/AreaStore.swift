@@ -362,17 +362,14 @@ nonisolated struct CityStreets: Sendable {
     private func run(tracks: [Track], ids: [String]) async {
         let started = Date()
 
-        // 1. Общий файл страны и границы всех коммун: с телефона, а в первый раз — с GitHub.
-        if index == nil || comuniShapes.isEmpty {
+        // 1. Общий файл страны: с телефона, а в первый раз — с GitHub.
+        if index == nil {
             status = .loading
             do {
                 let loaded = try await loadIndex()
-                guard let comuniFile = loaded.comuniFile else { throw MapError.outdated }
-                if !MapFiles.has(comuniFile) { try await MapFiles.download(comuniFile) }
-                let comuni = await Task.detached { MapLoader.comuni(file: comuniFile) }.value ?? []
+                guard loaded.comuniFile != nil else { throw MapError.outdated }
                 index = loaded
                 indexByID = Dictionary(loaded.areas.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-                comuniShapes = comuni
             } catch {
                 guard !Task.isCancelled else { return }
                 status = .failed("Couldn't download the map of Italy. \(error.localizedDescription)")
@@ -382,14 +379,43 @@ nonisolated struct CityStreets: Sendable {
         }
         guard let index = self.index else { return }
 
-        // 2. Все области и поездки по ним.
+        // 2. Сразу — список областей (контуры есть у страны, регионов и провинций) и посещённые
+        //    из файла, если все поездки там уже посчитаны. Places готов, пока грузятся границы коммун.
+        if regions.isEmpty {
+            let quick = index.areas.map(\.region)
+            let shapes = await Task.detached { AreaOutline.outlines(for: quick) }.value
+            guard !Task.isCancelled else { return }
+            setRegions(quick)
+            outlines = shapes
+            boxCache = [:]
+            await countVisits(tracks: tracks, ids: ids, allowCounting: false)
+            guard !Task.isCancelled else { return }
+            if !visitsKey.isEmpty { status = .ready }
+        }
+
+        // 3. Границы всех коммун (тяжелее), все области с контурами и поездки по ним.
+        if comuniShapes.isEmpty {
+            do {
+                guard let comuniFile = index.comuniFile else { throw MapError.outdated }
+                if !MapFiles.has(comuniFile) {
+                    status = .loading
+                    try await MapFiles.download(comuniFile)
+                }
+                comuniShapes = await Task.detached { MapLoader.comuni(file: comuniFile) }.value ?? []
+            } catch {
+                guard !Task.isCancelled else { return }
+                status = .failed("Couldn't download the map of Italy. \(error.localizedDescription)")
+                pipeline = nil
+                return
+            }
+        }
         await rebuildRegions(index: index)
         guard !Task.isCancelled else { return }
         await countVisits(tracks: tracks, ids: ids)
         guard !Task.isCancelled else { return }
-        status = .ready     // Places уже готов; дальше — только мои города
+        status = .ready     // Places готов; дальше — только мои города
 
-        // 3. В первый раз «Мои города» — город, где больше всего поездок.
+        // 4. В первый раз «Мои города» — город, где больше всего поездок.
         if !UserDefaults.standard.bool(forKey: "citiesInitialized") {
             UserDefaults.standard.set(true, forKey: "citiesInitialized")
             if cities.isEmpty, let home = suggestedCities.first {
@@ -398,7 +424,7 @@ nonisolated struct CityStreets: Sendable {
             }
         }
 
-        // 4. Файлы провинций для моих городов: лишние удаляем, недостающие качаем.
+        // 5. Файлы провинций для моих городов: лишние удаляем, недостающие качаем.
         var needed: [(city: Region, owner: Int64, file: String)] = []
         for city in cityRegions {
             guard let area = packageOwner(of: city), let file = indexByID[area.id]?.package else { continue }
@@ -440,7 +466,7 @@ nonisolated struct CityStreets: Sendable {
             guard !Task.isCancelled else { return }
         }
 
-        // 5. Проценты улиц моих городов. Что уже посчитано для этих же поездок
+        // 6. Проценты улиц моих городов. Что уже посчитано для этих же поездок
         //    и этих же данных — берём из файла.
         let cache = await Task.detached { CoverageFile.load() }.value
         var fresh: [Int64: AreaCoverage] = cache?.dataVersion == index.date && cache?.trackIDs == ids
@@ -513,14 +539,50 @@ nonisolated struct CityStreets: Sendable {
         regionsKey = key
     }
 
-    /// Поездки по областям и посещённые коммуны. Пересчитываем, только если что-то изменилось.
-    private func countVisits(tracks: [Track], ids: [String]) async {
-        let key = "\(ids.joined(separator: ","))|\(packageAreas.keys.sorted())"
+    /// Поездки по областям и посещённые коммуны.
+    /// Через какие коммуны (и области выше) прошла каждая поездка — хранится в файле:
+    /// считаем только новые поездки, удалённые просто выпадают. Коммуны берём по упрощённым
+    /// границам из файла коммун, поэтому скачанные файлы провинций на это не влияют.
+    /// Кварталы моих городов (их точные границы есть только в файлах провинций) — их немного,
+    /// считаем каждый раз.
+    /// allowCounting = false — только взять готовое из файла, ничего не считать
+    /// (при запуске, пока границы коммун ещё не загружены).
+    private func countVisits(tracks: [Track], ids: [String], allowCounting: Bool = true) async {
+        guard let index else { return }
+        let districts = regions.filter { $0.level == 10 && $0.hasShape }
+        let key = "\(ids.joined(separator: ","))|\(index.date)|\(districts.map(\.id))"
         guard key != visitsKey else { return }
-        status = .counting
-        let all = regions
-        let counted = await Task.detached { RegionVisits.count(tracks: tracks, regions: all) }.value
-        guard !Task.isCancelled else { return }
+
+        let version = index.date
+        let wanted = Set(ids)
+        let saved = await Task.detached { VisitsFile.load(dataVersion: version) }.value
+        var perRide = saved.filter { wanted.contains($0.key) }
+        let missing = tracks.filter { perRide[$0.id] == nil }
+        if !missing.isEmpty {
+            guard allowCounting, !comuniShapes.isEmpty else { return }
+            status = .counting
+            let comuni = comuniShapes
+            let found = await Task.detached { () -> [String: [Int64]] in
+                let base = MapLoader.regions(index: index, comuni: comuni, packageAreas: [:]).filter { $0.level <= 8 }
+                return RegionVisits.perTrack(tracks: missing, regions: base)
+            }.value
+            guard !Task.isCancelled else { return }
+            perRide.merge(found) { $1 }
+        }
+        if perRide.count != saved.count || !missing.isEmpty {
+            let file = VisitsFile(dataVersion: version, rides: perRide)
+            await Task.detached { file.save() }.value
+        }
+
+        var counted: [Int64: Int] = [:]
+        if allowCounting, !districts.isEmpty {
+            let all = tracks
+            counted = await Task.detached { RegionVisits.count(tracks: all, regions: districts) }.value
+            guard !Task.isCancelled else { return }
+        }
+        for regionIDs in perRide.values {
+            for id in regionIDs { counted[id, default: 0] += 1 }
+        }
         visits = counted
         visitsKey = key
 
