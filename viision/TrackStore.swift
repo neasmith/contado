@@ -56,6 +56,7 @@ nonisolated enum TrackFiles {
                     continue
                 }
                 keys.insert(track.duplicateKey)
+                TrackCache.save(track)              // быстрая копия — чтобы следующий запуск не читал GPX
                 tracks.append(track)
             } catch {
                 try? FileManager.default.removeItem(at: copy)   // плохой файл у себя не оставляем
@@ -67,6 +68,7 @@ nonisolated enum TrackFiles {
 
     static func delete(_ track: Track) {
         try? FileManager.default.removeItem(at: track.fileURL)
+        TrackCache.remove(for: track.fileURL)
     }
 
     /// Имя для копии: если такое уже занято, добавляем « 2», « 3»…
@@ -109,32 +111,35 @@ final class TrackStore {
         }
     }
 
-    /// При запуске: читаем все файлы параллельно и показываем поездки по мере готовности.
+    /// При запуске: читаем все поездки параллельно — из быстрых копий (TrackCache), а если копии
+    /// нет или GPX поменялся — из GPX. Показываем все разом, когда готовы: карта рисует их один раз.
     func load() async {
         isBusy = true
         tracks = []
         problems = []
         let started = Date()
 
+        var loaded: [Track] = []
+        var failed: [String] = []
         await withTaskGroup(of: (String, Result<Track, any Error>).self) { group in
             // Каждый файл — отдельная задача. Задачи выполняются одновременно на разных ядрах.
             for file in TrackFiles.gpxFiles() {
                 group.addTask {
-                    (file.lastPathComponent, Result { try GPXReader.read(file) })
+                    (file.lastPathComponent, Result { try TrackCache.read(file) })
                 }
             }
-            // Забираем результаты в том порядке, в каком задачи заканчиваются.
             for await (fileName, result) in group {
                 switch result {
                 case .success(let track):
-                    tracks.append(track)                 // поездка сразу появляется на карте
+                    loaded.append(track)
                 case .failure(let error):
-                    problems.append("\(fileName): \(error.localizedDescription)")
+                    failed.append("\(fileName): \(error.localizedDescription)")
                 }
             }
         }
 
-        tracks.sort { $0.startDate > $1.startDate }      // новые сверху
+        tracks = loaded.sorted { $0.startDate > $1.startDate }      // новые сверху
+        problems = failed
         isBusy = false
         // Видно в консоли Xcode, когда приложение запущено из Xcode.
         print("Loaded \(tracks.count) tracks in \(String(format: "%.1f", Date().timeIntervalSince(started))) s")

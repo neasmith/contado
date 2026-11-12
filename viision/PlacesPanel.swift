@@ -218,7 +218,8 @@ struct AreasStatusLine: View {
             }
             switch areas.status {
             case .loading:
-                Text("Loading the map of Italy…").foregroundStyle(.secondary)
+                // Пока грузятся поездки, подготовка областей ещё не началась.
+                Text(store.isBusy ? "Loading rides…" : "Loading the map of Italy…").foregroundStyle(.secondary)
             case .counting:
                 Text("Counting rides…").foregroundStyle(.secondary)
             case .calculating(let done, let total):

@@ -43,6 +43,7 @@ OpenStreetMap ─▶ Geofabrik ─▶ GitHub Actions: osmium tags-filter + build
 | Путь | Что | Откуда |
 |---|---|---|
 | `Tracks/*.gpx` | копии импортированных поездок — первоисточник | импорт |
+| `Library/Caches/Tracks/*.vtrk` | быстрые двоичные копии поездок (точки, название, вид спорта); устаревают, если GPX поменялся; iOS может их стереть — тогда создадутся заново | приложение |
 | `names.json` | названия поездок (авто и свои) | приложение |
 | `komoot.json` | какие поездки Komoot уже забраны и когда была синхронизация | приложение |
 | `Maps/it-index.json` | общий файл Италии | GitHub, ~2,3 МБ |
@@ -85,6 +86,7 @@ OpenStreetMap ─▶ Geofabrik ─▶ GitHub Actions: osmium tags-filter + build
 | `TrackAnalyzer.swift` | велосипед / пешком / транспорт / метро / остановки / без GPS |
 | `LineSimplifier.swift` | упрощение линий (Дуглас — Пекер) |
 | `TrackStore.swift` | список поездок, импорт, удаление, запуск синхронизации с Komoot |
+| `TrackCache.swift` | быстрые копии поездок (VTRK), чтобы не разбирать GPX при каждом запуске |
 | `KomootSync.swift` | вход в Komoot (ключ — в Keychain), список записанных поездок, сборка GPX из точек |
 | `TrackNames.swift` | автоназвания и переименование |
 | `Track+Map.swift` | рамки для камеры (`GeoBox`), цвета и толщина линий поездок |
