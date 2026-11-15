@@ -11,7 +11,6 @@ import UniformTypeIdentifiers
 struct ActivitiesPanel: View {
     @Environment(TrackStore.self) private var store
     @State private var showImporter = false
-    @State private var showKomoot = false
 
     let selectedID: String?
     let focusedSegment: Int?
@@ -50,10 +49,6 @@ struct ActivitiesPanel: View {
             case .failure(let error):
                 store.problems = [error.localizedDescription]
             }
-        }
-        .sheet(isPresented: $showKomoot) {
-            KomootSheet()
-                .environment(store)
         }
     }
 
@@ -131,16 +126,6 @@ struct ActivitiesPanel: View {
                 }
                 .buttonStyle(.bordered)
                 .buttonBorderShape(.circle)
-                // Komoot: подключить или синхронизировать.
-                Button {
-                    showKomoot = true
-                } label: {
-                    Image(systemName: store.komoot == nil ? "link" : "arrow.triangle.2.circlepath")
-                        .font(.title3.weight(.semibold))
-                        .frame(width: 32, height: 32)
-                }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.circle)
                 Button {
                     showImporter = true
                 } label: {
@@ -194,7 +179,7 @@ struct ActivitiesPanel: View {
                     ContentUnavailableView(
                         "No activities yet",
                         systemImage: "map",
-                        description: Text("Connect Komoot, or tap + and pick GPX files from Komoot or Strava.")
+                        description: Text("Connect Komoot in Settings (the gear at the top), or tap + and pick GPX files from Komoot or Strava.")
                     )
                 }
             }
@@ -205,110 +190,6 @@ struct ActivitiesPanel: View {
 /// «12 rides with GPS gaps».
 private func gapsTitle(_ rides: Int) -> String {
     rides == 1 ? "1 ride with GPS gaps" : "\(rides) rides with GPS gaps"
-}
-
-/// Окно Komoot: вход, а после входа — кто подключён, последняя синхронизация, «Sync now» и «Disconnect».
-struct KomootSheet: View {
-    @Environment(TrackStore.self) private var store
-    @Environment(\.dismiss) private var dismiss
-    @State private var email = ""
-    @State private var password = ""
-    @State private var isConnecting = false
-    @State private var message: String?
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                if let account = store.komoot {
-                    connected(account)
-                } else {
-                    signIn
-                }
-            }
-            .navigationTitle("Komoot")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func connected(_ account: KomootAccount) -> some View {
-        Section {
-            LabeledContent("Connected as", value: account.displayName)
-            if let last = store.lastKomootSync {
-                LabeledContent("Last sync", value: last.formatted(date: .abbreviated, time: .shortened))
-            }
-        } footer: {
-            Text("New recorded tours come in every time you open the app, or when you pull the list down. Planned routes are skipped.")
-        }
-        Section {
-            Button {
-                Task { await store.syncKomoot(force: true) }
-            } label: {
-                HStack {
-                    Text("Sync now")
-                    Spacer()
-                    if store.isSyncing { ProgressView() }
-                }
-            }
-            .disabled(store.isSyncing)
-            Button("Disconnect", role: .destructive) {
-                store.disconnectKomoot()
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var signIn: some View {
-        Section {
-            TextField("Email", text: $email)
-                .textContentType(.username)
-                .keyboardType(.emailAddress)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            SecureField("Password", text: $password)
-                .textContentType(.password)
-        } footer: {
-            Text("Your password goes only to Komoot, once. The app keeps just the access key Komoot sends back, in the iPhone Keychain.")
-        }
-        if let message {
-            Section {
-                Text(message).foregroundStyle(.red)
-            }
-        }
-        Section {
-            Button {
-                connect()
-            } label: {
-                HStack {
-                    Text("Connect")
-                    Spacer()
-                    if isConnecting { ProgressView() }
-                }
-            }
-            .disabled(email.isEmpty || password.isEmpty || isConnecting)
-        }
-    }
-
-    private func connect() {
-        isConnecting = true
-        message = nil
-        let login = email.trimmingCharacters(in: .whitespaces)
-        let secret = password
-        Task {
-            do {
-                try await store.connectKomoot(email: login, password: secret)
-                password = ""
-            } catch {
-                message = error.localizedDescription
-            }
-            isConnecting = false
-        }
-    }
 }
 
 /// Одна строка списка.

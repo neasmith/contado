@@ -59,6 +59,8 @@ struct MapScene {
     var areasKey: String
     var gap: GapEdit? = nil             // пропуск, который сейчас восстанавливают
     var part: PartEdit? = nil           // часть поездки, которую сейчас правят
+    var ferries = true                  // настройки: паромы
+    var relief = true                   // настройки: тени рельефа
 
     /// Нарисовано то же самое (тысячи точек не сравниваем — только ключи).
     func looksSame(as other: MapScene) -> Bool {
@@ -66,6 +68,7 @@ struct MapScene {
             && focusedSegment == other.focusedSegment && mode == other.mode
             && focus?.id == other.focus?.id && areasKey == other.areasKey && style == other.style
             && gap?.mapKey == other.gap?.mapKey && part?.mapKey == other.part?.mapKey
+            && ferries == other.ferries && relief == other.relief
     }
 }
 
@@ -149,6 +152,7 @@ final class MapCoordinator: NSObject {
     private var drawnAreaStyle: AreaMapStyle?
     private var drawnGap: String?
     private var drawnPart: String?
+    private var drawnOptions: String?
     private var movedCameraID: UUID?
     private var hasMoved = false
 
@@ -186,6 +190,7 @@ final class MapCoordinator: NSObject {
         drawnAreaStyle = nil
         drawnGap = nil
         drawnPart = nil
+        drawnOptions = nil
         if let scene { draw(scene, in: style) }
         if let camera { move(to: camera) }
     }
@@ -249,6 +254,14 @@ final class MapCoordinator: NSObject {
             set(MapLayers.part, MapShapes.partBand(points, from: scene.part?.from ?? 0, to: scene.part?.to ?? 0), in: style)
             set(MapLayers.partHandles, MapShapes.partHandles(points, from: scene.part?.from ?? 0, to: scene.part?.to ?? 0),
                 in: style)
+        }
+
+        // Настройки карты: паромы и тени рельефа.
+        let options = "\(scene.ferries)-\(scene.relief)"
+        if drawnOptions != options {
+            drawnOptions = options
+            style.layer(withIdentifier: BaseMapFixes.ferries)?.isVisible = scene.ferries
+            style.layer(withIdentifier: MapLayers.relief)?.isVisible = scene.relief
         }
 
         let look = "\(scene.mode)-\(scene.selectedID != nil)"

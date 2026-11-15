@@ -26,6 +26,9 @@ struct ContentView: View {
     @State private var gapsOnly = false                          // в списке — только поездки с пропусками
     @State private var showCalendar = false                      // в панели Activities открыт календарь
     @State private var period = CalendarPeriod()                 // что выбрано в календаре
+    @State private var showSettings = false                      // открыты настройки (шестерёнка наверху)
+    @AppStorage(MapSettings.ferries) private var showFerries = true
+    @AppStorage(MapSettings.relief) private var showRelief = true
 
     private let panelSmall: PresentationDetent = .height(110)
     private let panelGap: PresentationDetent = .height(250)
@@ -107,7 +110,9 @@ struct ContentView: View {
                                         style: areaStyle(children),
                                         areasKey: areasKey(children),
                                         gap: gapEdit,
-                                        part: partEdit),
+                                        part: partEdit,
+                                        ferries: showFerries,
+                                        relief: showRelief),
                         camera: camera,
                         panel: mapPanel,
                         onTap: handleTap,
@@ -130,14 +135,32 @@ struct ContentView: View {
         return panelHeight == .large ? .large : .medium
     }
 
+    /// Сверху: переключатель режимов посередине, шестерёнка настроек справа
+    /// (подпись авторов карты «i» — сразу под ней, её требует лицензия OpenStreetMap).
     private var modePicker: some View {
-        Picker("Mode", selection: $mode) {
-            ForEach(MapMode.allCases) { item in
-                Text(item.title).tag(item)
+        ZStack {
+            Picker("Mode", selection: $mode) {
+                ForEach(MapMode.allCases) { item in
+                    Text(item.title).tag(item)
+                }
             }
+            .pickerStyle(.segmented)
+            .frame(maxWidth: 240)
+            HStack {
+                Spacer()
+                Button {
+                    showSettings = true
+                } label: {
+                    Image(systemName: "gearshape")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 32, height: 32)
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.circle)
+                .accessibilityLabel("Settings")
+            }
+            .padding(.trailing, 8)
         }
-        .pickerStyle(.segmented)
-        .frame(maxWidth: 320)
         .padding(.top, 8)
     }
 
@@ -165,6 +188,11 @@ struct ContentView: View {
         }
         .environment(store)
         .environment(areas)
+        // Настройки открываются поверх панели: два окна снизу сразу показать нельзя.
+        .sheet(isPresented: $showSettings) {
+            SettingsSheet()
+                .environment(store)
+        }
         // Карта под панелью нажимается, пока панель не выше половины экрана (а при правке пропуска — всегда).
         .presentationDetents(panelDetents, selection: $panelHeight)
         .presentationBackgroundInteraction(isEditingOnMap ? .enabled : .enabled(upThrough: .medium))
