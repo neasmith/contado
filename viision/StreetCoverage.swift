@@ -255,15 +255,22 @@ nonisolated enum StreetCoverage {
             }
         }
 
-        // 3. Для процентов параллельные линии одной улицы считаем одной улицей: две половины
-        //    проезжей части, велодорожка и дорожки вдоль неё, боковой проезд. Кусочек «прячется»
-        //    за ближайшим параллельным кусочком более главной линии (улица главнее дорожки, длинная —
-        //    короткой) и во «всего» не входит; проезд по нему засчитывается главному.
+        // 3. Параллельные линии одной улицы — одна улица: две половины проезжей части,
+        //    велодорожка и дорожки вдоль неё, боковой проезд. Кусочек «прячется» за ближайшим
+        //    параллельным кусочком более главной линии: во «всего» не входит, на карте не рисуется,
+        //    а проезд по нему засчитывается главному. Так у улицы и в процентах, и на карте одна линия.
         //    Параллельный — значит стоит сбоку, а не продолжает улицу.
         //    Две разные улицы с названиями не склеиваем, даже если они рядом.
-        //    На карте же рисуем ровно то, где проехал (шаг 7).
-        func outranks(_ a: Int, _ b: Int) -> Bool {      // линия a главнее линии b
+        //
+        //    Какая линия главнее: улица главнее дорожки. Из двух половин бульвара — всегда та,
+        //    что идёт на восток (или ровно на север): так главная половина одна и та же по всей улице,
+        //    и линия на карте не прыгает с одной стороны на другую на каждом перекрёстке.
+        //    Дальше — длинная линия главнее короткой.
+        func eastward(_ p: Piece) -> Bool { p.bearing > -90 && p.bearing <= 90 }
+        func outranks(_ q: Piece, _ p: Piece) -> Bool {      // кусочек q на более главной линии, чем p
+            let a = Int(q.way), b = Int(p.way)
             if wayIsRoad[a] != wayIsRoad[b] { return wayIsRoad[a] }
+            if eastward(q) != eastward(p) { return eastward(q) }
             if wayLength[a] != wayLength[b] { return wayLength[a] > wayLength[b] }
             return a < b
         }
@@ -284,7 +291,7 @@ nonisolated enum StreetCoverage {
                         let other = Int(cellPieces[k])
                         let q = pieces[other]
                         let qWay = Int(q.way)
-                        guard qWay != pWay, outranks(qWay, pWay),
+                        guard qWay != pWay, outranks(q, p),
                               angleDifference(p.bearing, q.bearing) <= mergeAngle else { continue }
                         let limit: Double
                         if pNamed && q.street == p.street {
@@ -311,7 +318,7 @@ nonisolated enum StreetCoverage {
             parent[index] = Int32(best)
         }
         // Главный кусочек для каждого: идём по цепочке «прячется за» до конца.
-        // Цепочка не может замкнуться: каждый следующий кусочек — на более главной линии.
+        // Цепочка не может замкнуться: каждый следующий кусочек главнее предыдущего.
         var root = [Int32](repeating: 0, count: pieces.count)
         for index in pieces.indices {
             var r = index
@@ -321,6 +328,12 @@ nonisolated enum StreetCoverage {
                 steps += 1
             }
             root[index] = Int32(r)
+        }
+        // Сколько от каждой линии осталось видно: линия, спрятанная почти целиком, — «побочная»
+        // (вторая половина бульвара, велодорожка, тротуар).
+        var shownLength = [Double](repeating: 0, count: ways.count)
+        for (index, p) in pieces.enumerated() where Int(root[index]) == index {
+            shownLength[Int(p.way)] += p.length
         }
 
         // 4. Привязка поездок к сети улиц. Уже привязанные берём как есть.
@@ -351,22 +364,26 @@ nonisolated enum StreetCoverage {
             matched[ride.id] = found.sorted()
         }
 
-        // 5. Сколько разных поездок прошло по каждому кусочку (для карты) и какие главные кусочки
-        //    пройдены (для процентов). Короткие перемычки-дорожки у перекрёстков (меньше 25 м за
-        //    поездку) не считаем: по ним не «ездят», а на карте они выглядят как мусор.
+        // 5. Сколько разных поездок прошло по каждому главному кусочку. Поездка засчитывается
+        //    главному кусочку один раз, по какой бы из параллельных линий она ни шла.
+        //    Короткие хвостики (меньше 25 м за поездку) на дорожках и на «побочных» линиях не считаем:
+        //    это перемычки у перекрёстков и места, где вторая половина бульвара отходит в сторону.
         var rideCount = [Int32](repeating: 0, count: pieces.count)
-        var rootDone = [Bool](repeating: false, count: pieces.count)
         for ride in rides {
             guard let list = matched[ride.id] else { continue }
-            var doneByWay: [Int32: Double] = [:]
+            var credited = Set<Int>()
             for i in list where Int(i) < pieces.count {
-                doneByWay[pieces[Int(i)].way, default: 0] += pieces[Int(i)].length
+                credited.insert(Int(root[Int(i)]))
             }
-            for i in list where Int(i) < pieces.count {
-                let piece = pieces[Int(i)]
-                if !wayIsRoad[Int(piece.way)] && (doneByWay[piece.way] ?? 0) < minStretch { continue }
-                rideCount[Int(i)] += 1
-                rootDone[Int(root[Int(i)])] = true
+            var doneByWay: [Int32: Double] = [:]
+            for r in credited {
+                doneByWay[pieces[r].way, default: 0] += pieces[r].length
+            }
+            for r in credited {
+                let way = Int(pieces[r].way)
+                let minor = !wayIsRoad[way] || shownLength[way] < wayLength[way] / 2
+                if minor && (doneByWay[pieces[r].way] ?? 0) < minStretch { continue }
+                rideCount[r] += 1
             }
         }
 
@@ -380,7 +397,7 @@ nonisolated enum StreetCoverage {
         var districtStreetTotal: [Int: Double] = [:]
         var districtStreetCovered: [Int: Double] = [:]
         for (index, piece) in pieces.enumerated() where Int(root[index]) == index {
-            let done = rootDone[index] ? piece.length : 0
+            let done = rideCount[index] > 0 ? piece.length : 0
             let s = Int(piece.street)
             comuneResult.total += piece.length
             comuneResult.covered += done
@@ -411,7 +428,7 @@ nonisolated enum StreetCoverage {
             result[district.id] = districtResults[d]
         }
 
-        // 7. Пройденные куски для карты — ровно там, где проехал. Соседние кусочки, у которых конец
+        // 7. Пройденные куски для карты — одна линия на улицу. Соседние кусочки, у которых конец
         //    одного — начало другого и одинаковое число поездок, склеиваем в одну линию;
         //    лишние точки на прямых убираем.
         var lines: [[GeoPoint]] = []
@@ -492,7 +509,8 @@ nonisolated struct CoveredFile: Codable, Sendable {
     /// 2 — параллельные линии одной улицы склеены, обрывки на поворотах убраны.
     /// 3 — склеиваются только линии сбоку (не продолжение улицы), бульвар — линией посередине.
     /// 4 — поездки привязываются к сети улиц (MapMatching), улица пройдена от 75%.
-    static let currentVersion = 4
+    /// 5 — на карте одна линия на улицу; главная половина бульвара — та, что идёт на восток.
+    static let currentVersion = 5
 
     static func url(city: Int64) -> URL {
         URL.documentsDirectory.appending(path: "Areas/covered-\(city).json")
@@ -543,6 +561,10 @@ nonisolated struct MatchFile: Codable, Sendable {
     let rule: Int
     let rides: [String: [Int32]]
 
+    /// Правило привязки. Меняется, только когда меняется сама привязка (MapMatching),
+    /// а не подсчёт поверх неё, — тогда поездки привязываются заново.
+    static let currentRule = 4
+
     static func url(city: Int64) -> URL {
         URL.documentsDirectory.appending(path: "Areas/matched-\(city).json")
     }
@@ -551,7 +573,7 @@ nonisolated struct MatchFile: Codable, Sendable {
     static func load(city: Int64, dataVersion: String) -> [String: [Int32]] {
         guard let data = try? Data(contentsOf: url(city: city)),
               let file = try? JSONDecoder().decode(MatchFile.self, from: data),
-              file.dataVersion == dataVersion, file.rule == CoveredFile.currentVersion else { return [:] }
+              file.dataVersion == dataVersion, file.rule == currentRule else { return [:] }
         return file.rides
     }
 

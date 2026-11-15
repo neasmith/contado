@@ -546,7 +546,7 @@ nonisolated struct CityStreets: Sendable {
                                                     known: nil)
                 }
                 let computed = StreetCoverage.compute(comune: exact, districts: districts, ways: ways, rides: rides)
-                MatchFile(dataVersion: version, rule: CoveredFile.currentVersion, rides: computed.matched)
+                MatchFile(dataVersion: version, rule: MatchFile.currentRule, rides: computed.matched)
                     .save(city: outline.id)
                 // Граница города — для обрезки сырых треков в Activities; 10 м на глаз не видно.
                 let border = exact.rings.map { LineSimplifier.simplify($0, tolerance: 10) }
