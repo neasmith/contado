@@ -128,7 +128,7 @@ struct ContentView: View {
             case .activities:
                 if let gapEdit {
                     GapEditCard(edit: gapEdit, progress: gapProgress, onSave: saveGap,
-                                onSkip: gapQueueTotal > 0 ? nextGap : nil,
+                                onSkip: skipGap,
                                 onCancel: finishGapEdit, onUndo: undoGapPoint)
                 } else {
                     ActivitiesPanel(selectedID: selectedID, focusedSegment: focusedSegment, ridesHere: ridesHere,
@@ -296,6 +296,12 @@ struct ContentView: View {
             return
         }
         startGapEdit(gapQueue.removeFirst())
+    }
+
+    /// Skip есть только в проходе «все подряд».
+    private var skipGap: (() -> Void)? {
+        guard gapQueueTotal > 0 else { return nil }
+        return { nextGap() }
     }
 
     /// «2 of 5» — какой по счёту пропуск в проходе «все подряд».
