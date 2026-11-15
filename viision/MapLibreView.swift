@@ -149,6 +149,8 @@ final class MapCoordinator: NSObject {
     private enum DragTarget {
         case move(Int)      // свою точку номер N
         case insert(Int)    // путь: появится новая точка номер N
+        case start          // начало пропуска: где пропал GPS
+        case end            // конец пропуска: где GPS вернулся
     }
     private var dragTarget: DragTarget?
 
@@ -189,11 +191,22 @@ final class MapCoordinator: NSObject {
         let selected = scene.tracks.first { $0.id == scene.selectedID }
         let selection = scene.selectedID ?? ""
         // Кусок, который сейчас восстанавливают, у выбранной поездки не рисуем — вместо него путь-предложение.
+        // Соседние куски записи тянем к концам пропуска: их можно передвинуть.
         let editing = scene.gap?.trackID == scene.selectedID ? scene.gap?.segment : nil
-        let selectionKey = "\(selection)-\(editing ?? -1)"
+        var selectionKey = "\(selection)-\(editing ?? -1)"
+        if editing != nil, let gap = scene.gap {
+            selectionKey += "-\(gap.start.latitude),\(gap.start.longitude)-\(gap.end.latitude),\(gap.end.longitude)"
+        }
         if tracksChanged || drawnSelection != selectionKey {
             drawnSelection = selectionKey
-            let pieces = selected?.mapPieces.filter { $0.id != editing } ?? []
+            var pieces = selected?.mapPieces.filter { $0.id != editing } ?? []
+            if let editing, let gap = scene.gap {
+                pieces = pieces.map { piece -> MapPiece in
+                    if piece.id == editing - 1 { return piece.moving(piece.points.count - 1, to: gap.start) }
+                    if piece.id == editing + 1 { return piece.moving(0, to: gap.end) }
+                    return piece
+                }
+            }
             set(MapLayers.selected, MapShapes.lines(selected.map { [(track: $0.id, pieces: pieces)] } ?? []), in: style)
             set(MapLayers.stops, MapShapes.stops(selected?.stops ?? []), in: style)
         }
@@ -255,6 +268,9 @@ final class MapCoordinator: NSObject {
             if let index = viaIndex(near: point, in: gap) {
                 UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
                 onGapGesture?(.remove(index))
+            } else if endTarget(near: point, in: gap) != nil {
+                // Концы пропуска не убираются — их только передвигают удержанием.
+                return
             } else {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 onTap?(MapTap(coordinate: coordinate, trackIDs: []))
@@ -302,6 +318,8 @@ final class MapCoordinator: NSObject {
             switch target {
             case .move(let index): onGapGesture?(.move(index, point))
             case .insert(let index): onGapGesture?(.insert(index, point))
+            case .start: onGapGesture?(.moveStart(point))
+            case .end: onGapGesture?(.moveEnd(point))
             }
         default:
             // Отменено (например, пришёл звонок) — всё как было.
@@ -329,15 +347,49 @@ final class MapCoordinator: NSObject {
             let at = min(max(index, 0), gap.via.count)
             moved.via.insert(point, at: at)
             band = [stops[at], point, stops[at + 1]]
+        case .start:
+            // От предыдущей точки записи — к пальцу — к следующей точке пути.
+            moved.start = point
+            band = [recordedNeighbour(of: gap, before: true), point, stops[1]].compactMap { $0 }
+        case .end:
+            moved.end = point
+            band = [stops[stops.count - 2], point, recordedNeighbour(of: gap, before: false)].compactMap { $0 }
         }
         set(MapLayers.gapPoints, MapShapes.gapPoints(moved), in: style)
         set(MapLayers.gapDrag, MapShapes.gapDrag(band, color: gap.kind.color.mapString()), in: style)
     }
 
-    /// Что можно схватить в этом месте экрана: свою точку (ближе 26 точек экрана) или путь (ближе 22).
+    /// Соседняя точка записи у конца пропуска: перед началом (before) или после конца.
+    /// К ней тянется «резинка», когда передвигаешь конец пропуска.
+    private func recordedNeighbour(of gap: GapEdit, before: Bool) -> GeoPoint? {
+        guard let track = scene?.tracks.first(where: { $0.id == gap.trackID }),
+              let piece = track.mapPieces.first(where: { $0.id == gap.segment + (before ? -1 : 1) }),
+              piece.points.count >= 2 else { return nil }
+        let point = before ? piece.points[piece.points.count - 2] : piece.points[1]
+        return GeoPoint(latitude: point.latitude, longitude: point.longitude)
+    }
+
+    /// Конец пропуска рядом с местом на экране (ближе 26 точек), если есть.
+    private func endTarget(near location: CGPoint, in gap: GapEdit) -> DragTarget? {
+        guard let mapView else { return nil }
+        var best: (target: DragTarget, distance: CGFloat)?
+        for (target, point) in [(DragTarget.start, gap.start), (DragTarget.end, gap.end)] {
+            let screen = mapView.convert(Self.coordinate(point), toPointTo: mapView)
+            let dx = screen.x - location.x, dy = screen.y - location.y
+            let distance = (dx * dx + dy * dy).squareRoot()
+            if distance <= 26, distance < (best?.distance ?? .infinity) {
+                best = (target, distance)
+            }
+        }
+        return best?.target
+    }
+
+    /// Что можно схватить в этом месте экрана: свою точку или конец пропуска (ближе 26 точек экрана)
+    /// или путь (ближе 22).
     private func gapTarget(at location: CGPoint) -> DragTarget? {
         guard let mapView, let gap = scene?.gap else { return nil }
         if let index = viaIndex(near: location, in: gap) { return .move(index) }
+        if let end = endTarget(near: location, in: gap) { return end }
         guard gap.route.count >= 2 else { return nil }
         let line = gap.route.map { mapView.convert(Self.coordinate($0), toPointTo: mapView) }
         guard let touched = Self.progress(of: location, along: line, within: 22) else { return nil }
@@ -841,7 +893,7 @@ enum MapShapes {
     /// Концы пропуска и твои промежуточные точки.
     static func gapPoints(_ gap: GapEdit?) -> MLNShape {
         guard let gap else { return empty }
-        let ends = [gap.start, gap.end].map { (point: $0, color: gap.kind.color.mapString(), radius: 6.0) }
+        let ends = [gap.start, gap.end].map { (point: $0, color: gap.kind.color.mapString(), radius: 7.0) }
         let via = gap.via.map { (point: $0, color: Color.white.mapString(), radius: 7.0) }
         let features: [MLNShape] = (ends + via).map { item -> MLNShape in
             let feature = MLNPointFeature()

@@ -16,6 +16,7 @@ struct ActivitiesPanel: View {
     let selectedID: String?
     let focusedSegment: Int?
     let ridesHere: [String]?          // поездки под нажатием на карту (nil — обычный список)
+    @Binding var gapsOnly: Bool       // в списке — только поездки с невосстановленными пропусками
     let onSelect: (Track) -> Void     // нажали на поездку в списке
     let onBack: () -> Void            // «назад» из подробностей
     let onFocus: (Int) -> Void        // нажали на кусок в хронологии
@@ -91,8 +92,17 @@ struct ActivitiesPanel: View {
         return "\(count) \(count == 1 ? "activity" : "activities") · \(distance) km"
     }
 
+    /// Поездки с невосстановленными пропусками.
+    private var ridesWithGaps: [Track] {
+        store.tracks.filter { !$0.openGaps.isEmpty }
+    }
+
     private var activityList: some View {
-        VStack(spacing: 0) {
+        let withGaps = ridesWithGaps
+        // Фильтр сам выключается, когда пропусков не осталось.
+        let filtered = gapsOnly && !withGaps.isEmpty
+        let shown = filtered ? withGaps : store.tracks
+        return VStack(spacing: 0) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Activities")
@@ -135,7 +145,18 @@ struct ActivitiesPanel: View {
                         .font(.footnote)
                         .foregroundStyle(.orange)
                 }
-                ForEach(store.tracks) { track in
+                // Где ещё есть пропуски: одним нажатием — только такие поездки, и обратно.
+                if !withGaps.isEmpty {
+                    Button {
+                        gapsOnly = !filtered
+                    } label: {
+                        Label(filtered ? "Show all activities" : gapsTitle(withGaps.count),
+                              systemImage: filtered ? "list.bullet" : "antenna.radiowaves.left.and.right.slash")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.orange)
+                    }
+                }
+                ForEach(shown) { track in
                     Button {
                         onSelect(track)
                     } label: {
@@ -144,7 +165,7 @@ struct ActivitiesPanel: View {
                     .buttonStyle(.plain)
                 }
                 .onDelete { rows in
-                    let doomed = rows.map { store.tracks[$0] }   // сначала запоминаем, потом удаляем
+                    let doomed = rows.map { shown[$0] }   // сначала запоминаем, потом удаляем
                     doomed.forEach { store.delete($0) }
                 }
             }
@@ -163,6 +184,11 @@ struct ActivitiesPanel: View {
             }
         }
     }
+}
+
+/// «12 rides with GPS gaps».
+private func gapsTitle(_ rides: Int) -> String {
+    rides == 1 ? "1 ride with GPS gaps" : "\(rides) rides with GPS gaps"
 }
 
 /// Окно Komoot: вход, а после входа — кто подключён, последняя синхронизация, «Sync now» и «Disconnect».
@@ -282,6 +308,13 @@ struct TrackRow: View {
                 .lineLimit(1)
             Text("\(track.startDate.formatted(date: .abbreviated, time: .shortened)) · \(track.activityType ?? "unknown")")
             Text("\(String(format: "%.1f km", track.distance / 1000)) · \(duration) · \(track.points.count) points")
+            let gaps = track.openGaps.count
+            if gaps > 0 {
+                Label(gaps == 1 ? "1 GPS gap" : "\(gaps) GPS gaps",
+                      systemImage: "antenna.radiowaves.left.and.right.slash")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.orange)
+            }
         }
         .font(.subheadline)
         .foregroundStyle(.secondary)

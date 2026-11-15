@@ -22,6 +22,7 @@ struct ContentView: View {
     @State private var panelBeforeGap: PresentationDetent = .medium
     @State private var gapQueue: [Int] = []                      // «все пропуски подряд»: какие ещё впереди
     @State private var gapQueueTotal = 0                         // сколько всего в этом проходе (0 — не идём подряд)
+    @State private var gapsOnly = false                          // в списке — только поездки с пропусками
 
     private let panelSmall: PresentationDetent = .height(110)
     private let panelGap: PresentationDetent = .height(250)
@@ -132,7 +133,7 @@ struct ContentView: View {
                                 onCancel: finishGapEdit, onUndo: undoGapPoint)
                 } else {
                     ActivitiesPanel(selectedID: selectedID, focusedSegment: focusedSegment, ridesHere: ridesHere,
-                                    onSelect: select, onBack: deselect, onFocus: focus,
+                                    gapsOnly: $gapsOnly, onSelect: select, onBack: deselect, onFocus: focus,
                                     onRestoreGap: restoreOneGap, onRestoreAllGaps: restoreAllGaps,
                                     onCloseRidesHere: { ridesHere = nil })
                 }
@@ -282,7 +283,7 @@ struct ContentView: View {
     /// Камера подлетает к каждому, ты сохраняешь, правишь или пропускаешь — и сразу следующий.
     private func restoreAllGaps() {
         guard let track = selectedTrack else { return }
-        let todo = track.gapIndices.filter { track.restoration(of: $0) == nil }
+        let todo = track.openGaps
         guard let first = todo.first else { return }
         gapQueue = Array(todo.dropFirst())
         gapQueueTotal = todo.count
@@ -323,6 +324,9 @@ struct ContentView: View {
                            startTime: first.time, endTime: last.time,
                            kind: track.analysis.mode == .bike ? .bike : .walk)
         if let old = track.restoration(of: index) {
+            // Концы могли быть передвинуты — путь начинается и кончается там, где их оставил.
+            edit.start = old.points.first ?? edit.start
+            edit.end = old.points.last ?? edit.end
             edit.via = old.via
             edit.route = old.points
             edit.source = old.source
@@ -342,7 +346,7 @@ struct ContentView: View {
         edit.isRouting = true
         gapEdit = edit
         let request = edit.request
-        let stops = [edit.start] + edit.via + [edit.end]
+        let stops = edit.stops
         gapRouting?.cancel()
         gapRouting = Task {
             let result = await GapRouter.route(through: stops)
@@ -358,7 +362,7 @@ struct ContentView: View {
 
     private func addGapPoint(_ point: GeoPoint) {
         guard var edit = gapEdit else { return }
-        edit.history.append(edit.via)
+        edit.history.append(edit.stops)
         edit.via = GapRouter.insert(point, into: edit.via, from: edit.start, to: edit.end)
         gapEdit = edit
         routeGap()
@@ -366,7 +370,7 @@ struct ContentView: View {
 
     private func undoGapPoint() {
         guard var edit = gapEdit, let previous = edit.history.popLast() else { return }
-        edit.via = previous
+        edit.restore(previous)
         gapEdit = edit
         routeGap()
     }
@@ -374,7 +378,7 @@ struct ContentView: View {
     /// Точки на карте: убрать нажатием, передвинуть или вставить на путь перетаскиванием.
     private func handleGapGesture(_ gesture: GapGesture) {
         guard var edit = gapEdit else { return }
-        let before = edit.via
+        let before = edit.stops
         switch gesture {
         case .remove(let index):
             guard edit.via.indices.contains(index) else { return }
@@ -384,6 +388,10 @@ struct ContentView: View {
             edit.via[index] = point
         case .insert(let index, let point):
             edit.via.insert(point, at: min(max(index, 0), edit.via.count))
+        case .moveStart(let point):
+            edit.start = point
+        case .moveEnd(let point):
+            edit.end = point
         }
         edit.history.append(before)
         gapEdit = edit

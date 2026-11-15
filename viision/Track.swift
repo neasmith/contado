@@ -85,15 +85,25 @@ nonisolated struct Track: Sendable, Identifiable {
     func applying(_ gaps: [RestoredGap]) -> Track {
         var copy = self
         var used: [RestoredGap] = []
-        copy.mapPieces = recordedPieces.map { piece in
-            guard piece.kind == .gap, let gap = gaps.first(where: { matches($0, segment: piece.id) }) else {
-                return piece
-            }
+        var pieces = recordedPieces
+        let kind: SegmentKind = analysis.mode == .bike ? .bike : .walk   // цвет — как у всей поездки
+        for i in pieces.indices where pieces[i].kind == .gap {
+            let id = pieces[i].id
+            guard let gap = gaps.first(where: { matches($0, segment: id) }),
+                  let first = gap.points.first, let last = gap.points.last else { continue }
             used.append(gap)
-            // Цвет — как у всей поездки; пунктиром его рисует карта.
-            let kind: SegmentKind = analysis.mode == .bike ? .bike : .walk
-            return MapPiece(id: piece.id, kind: kind, points: gap.trackPoints, restored: true)
+            pieces[i] = MapPiece(id: id, kind: kind, points: gap.trackPoints, restored: true)   // пунктиром рисует карта
+            // Концы пропуска можно передвинуть (последняя точка записи легла в реку) —
+            // тогда соседние куски записи кончаются и начинаются там же, без скачка.
+            // Соседний кусок делит с пропуском крайнюю точку (TrackAnalyzer), упрощение её не трогает.
+            if i > 0, pieces[i - 1].id == id - 1 {
+                pieces[i - 1] = pieces[i - 1].moving(pieces[i - 1].points.count - 1, to: first)
+            }
+            if i + 1 < pieces.count, pieces[i + 1].id == id + 1 {
+                pieces[i + 1] = pieces[i + 1].moving(0, to: last)
+            }
         }
+        copy.mapPieces = pieces
         copy.restored = used
         return copy
     }
@@ -115,6 +125,11 @@ nonisolated struct Track: Sendable, Identifiable {
     /// Пропуски поездки: куски «без GPS», номера кусков в analysis.segments.
     var gapIndices: [Int] {
         analysis.segments.indices.filter { analysis.segments[$0].kind == .gap }
+    }
+
+    /// Пропуски, которые ещё не восстановлены.
+    var openGaps: [Int] {
+        gapIndices.filter { restoration(of: $0) == nil }
     }
 
     /// Сколько метров восстановлено.
@@ -145,6 +160,16 @@ nonisolated struct MapPiece: Sendable, Identifiable {
     let kind: SegmentKind
     let points: [TrackPoint]
     var restored = false        // восстановленный пропуск: карта рисует его пунктиром
+
+    /// Тот же кусок, но точка номер index — в другом месте (время и высота те же).
+    func moving(_ index: Int, to point: GeoPoint) -> MapPiece {
+        guard points.indices.contains(index) else { return self }
+        var moved = points
+        let old = moved[index]
+        moved[index] = TrackPoint(latitude: point.latitude, longitude: point.longitude,
+                                  elevation: old.elevation, time: old.time)
+        return MapPiece(id: id, kind: kind, points: moved, restored: restored)
+    }
 }
 
 /// Остановка: где и сколько стоял.

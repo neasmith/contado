@@ -12,18 +12,29 @@ import SwiftUI
 struct GapEdit {
     let trackID: String
     let segment: Int                    // номер куска «без GPS» в analysis.segments
-    let start: GeoPoint                 // точка перед пропуском
-    let end: GeoPoint                   // точка после пропуска
+    var start: GeoPoint                 // где пропал GPS (последняя точка записи) — можно передвинуть
+    var end: GeoPoint                   // где GPS вернулся — можно передвинуть
     let startTime: Date
     let endTime: Date
     let kind: SegmentKind               // .bike или .walk — цвет пути, как у всей поездки
     var via: [GeoPoint] = []            // твои промежуточные точки, по порядку вдоль пути
-    var history: [[GeoPoint]] = []      // прежние наборы точек — для «Undo»
+    var history: [[GeoPoint]] = []      // прежние точки (начало, твои, конец) — для «Undo»
     var route: [GeoPoint] = []          // предложенный путь
     var source: RouteSource = .straight
     var problem: String?                // почему путь — прямая, если сервер не ответил
     var isRouting = false
     var request = 0                     // номер последнего запроса: ответы на старые не берём
+
+    /// Все точки по порядку: начало пропуска, твои, конец.
+    var stops: [GeoPoint] { [start] + via + [end] }
+
+    /// Вернуть точки, сохранённые для «Undo».
+    mutating func restore(_ stops: [GeoPoint]) {
+        guard stops.count >= 2, let first = stops.first, let last = stops.last else { return }
+        start = first
+        end = last
+        via = Array(stops.dropFirst().dropLast())
+    }
 
     /// Короткий признак для карты: изменился — путь или точки надо перерисовать.
     var mapKey: String {
@@ -41,6 +52,8 @@ enum GapGesture {
     case remove(Int)              // нажал на свою точку номер N — убрать её
     case move(Int, GeoPoint)      // перетащил свою точку номер N сюда
     case insert(Int, GeoPoint)    // потянул за путь — новая точка, станет точкой номер N
+    case moveStart(GeoPoint)      // перетащил начало пропуска (где пропал GPS)
+    case moveEnd(GeoPoint)        // перетащил конец пропуска (где GPS вернулся)
 }
 
 /// Карточка в панели, пока восстанавливаешь пропуск.
@@ -68,7 +81,7 @@ struct GapEditCard: View {
             Text(status)
                 .font(.subheadline)
                 .foregroundStyle(edit.problem == nil ? Color.secondary : Color.orange)
-            Text("Tap the map to add a point. Hold and drag a point or the route to move it. Tap a point to remove it.")
+            Text("Tap the map to add a point. Hold and drag any point, the ends or the route to move it. Tap your point to remove it.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

@@ -170,9 +170,7 @@ struct TrackDetails: View {
     }
 
     /// Сколько пропусков ещё не восстановлено.
-    private var gapsLeft: Int {
-        track.gapIndices.filter { track.restoration(of: $0) == nil }.count
-    }
+    private var gapsLeft: Int { track.openGaps.count }
 
     private var stopsSummary: String {
         let long = track.stops.filter { $0.duration >= 600 }.count
