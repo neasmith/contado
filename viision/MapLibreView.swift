@@ -89,9 +89,10 @@ struct MapLibreView: UIViewRepresentable {
         view.delegate = context.coordinator
         view.isPitchEnabled = false
         view.logoView.isHidden = true
-        // Снизу всё закрывает панель — значок авторов карты и компас ставим наверх, под переключатель.
-        view.attributionButtonPosition = .topRight
-        view.attributionButtonMargins = CGPoint(x: 8, y: 56)
+        // Постоянного значка «i» нет: подпись авторов карты показывает ContentView при запуске
+        // (по правилам OSMF она может исчезнуть через 5 секунд), полный список — в «о приложении».
+        view.attributionButton.isHidden = true
+        // Снизу всё закрывает панель — компас ставим наверх, под переключатель.
         view.compassViewPosition = .topLeft
         view.compassViewMargins = CGPoint(x: 8, y: 56)
         // Пока поездки грузятся — вся Италия.

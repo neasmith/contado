@@ -27,6 +27,7 @@ struct ContentView: View {
     @State private var showCalendar = false                      // в панели Activities открыт календарь
     @State private var period = CalendarPeriod()                 // что выбрано в календаре
     @State private var showSettings = false                      // открыты настройки (шестерёнка наверху)
+    @State private var showCredit = true                         // подпись авторов карты при запуске
     @AppStorage(MapSettings.ferries) private var showFerries = true
     @AppStorage(MapSettings.relief) private var showRelief = true
 
@@ -135,8 +136,8 @@ struct ContentView: View {
         return panelHeight == .large ? .large : .medium
     }
 
-    /// Сверху: переключатель режимов посередине, шестерёнка настроек справа
-    /// (подпись авторов карты «i» — сразу под ней, её требует лицензия OpenStreetMap).
+    /// Сверху: переключатель режимов посередине, шестерёнка настроек справа.
+    /// При запуске под шестерёнкой — подпись авторов карты.
     private var modePicker: some View {
         ZStack {
             Picker("Mode", selection: $mode) {
@@ -162,6 +163,32 @@ struct ContentView: View {
             .padding(.trailing, 8)
         }
         .padding(.top, 8)
+        // Подпись — поверх карты, под строкой: место строки не меняется, когда подпись исчезает.
+        .overlay(alignment: .bottomTrailing) {
+            if showCredit {
+                mapCredit
+                    .offset(y: 30)
+                    .padding(.trailing, 8)
+                    .transition(.opacity)
+            }
+        }
+    }
+
+    /// Авторы карты: по правилам OSMF подпись видна, когда карта появляется, без нажатий,
+    /// и может исчезнуть через 5 секунд, если её можно найти потом (Settings → About).
+    private var mapCredit: some View {
+        Link(destination: URL(string: "https://www.openstreetmap.org/copyright")!) {
+            Text("OpenFreeMap © OpenMapTiles · © OpenStreetMap contributors")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(.regularMaterial, in: Capsule())
+        }
+        .task {
+            try? await Task.sleep(for: .seconds(5))
+            withAnimation(.easeOut(duration: 0.6)) { showCredit = false }
+        }
     }
 
     private var panel: some View {
