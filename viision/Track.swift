@@ -38,6 +38,8 @@ nonisolated struct Track: Sendable, Identifiable {
     let edits: RideEdits                // правки поездки (RideEdits.swift); пустые — поездка как записана
     let distance: Double        // метры: сумма расстояний между соседними точками
     let analysis: TrackAnalysis // на какие куски делится трек
+    let ascent: Double          // м: сколько набрал (Elevation.swift); 0 — в файле нет высот
+    let descent: Double         // м: сколько потерял
     let recordedPieces: [MapPiece]          // куски движения и дыры, упрощённые для карты, — как записаны
     private(set) var mapPieces: [MapPiece]  // то же, но восстановленные пропуски — восстановленным путём
     private(set) var restored: [RestoredGap] = []   // восстановленные пропуски этой поездки (GapRestore.swift)
@@ -66,6 +68,9 @@ nonisolated struct Track: Sendable, Identifiable {
         let analysis = TrackAnalyzer.analyze(points: points, activityType: activityType,
                                              edits: edits.analysisEdits(for: points))
         self.analysis = analysis
+        let climb = Elevation.climb(points: points, segments: analysis.segments)
+        self.ascent = climb.up
+        self.descent = climb.down
 
         var pieces: [MapPiece] = []
         var stops: [StopPoint] = []

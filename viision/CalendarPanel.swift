@@ -2,9 +2,10 @@
 //  CalendarPanel.swift
 //  viision
 //
-//  Режим Calendar: сетка месяца (дни с поездками — кружками, ярче — больше километров)
-//  или год (столбики километров по месяцам), итоги за выбранное время и список поездок.
-//  Карта в этом режиме показывает только поездки выбранного месяца, года или дня.
+//  Календарь в панели Activities (кнопка с календарём рядом с Komoot и «+»): сетка месяца
+//  (дни с поездками — кружками, ярче — больше километров) или год (столбики километров по месяцам),
+//  итоги за выбранное время и список поездок.
+//  Пока календарь открыт, карта показывает только поездки выбранного месяца, года или дня.
 //
 
 import SwiftUI
@@ -59,7 +60,8 @@ struct CalendarPanel: View {
     @Environment(TrackStore.self) private var store
     @Environment(AreaStore.self) private var areas
     @Binding var period: CalendarPeriod
-    let onOpenRide: (Track) -> Void       // нажали на поездку — открыть её в Activities
+    let onOpenRide: (Track) -> Void       // нажали на поездку — открыть её подробности
+    let onClose: () -> Void               // «назад» к списку поездок
 
     private var calendar: Calendar { CalendarPeriod.calendar }
 
@@ -67,7 +69,14 @@ struct CalendarPanel: View {
         let rides = store.tracks.filter { period.contains($0.startDate) }   // уже от новых к старым
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
-                HStack {
+                HStack(spacing: 12) {
+                    Button(action: onClose) {
+                        Image(systemName: "chevron.left")
+                            .font(.title3.weight(.semibold))
+                            .frame(width: 32, height: 32)
+                    }
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.circle)
                     Text("Calendar").font(.title2.bold())
                     Spacer()
                     Picker("Scope", selection: Binding(get: { period.scope },
@@ -157,6 +166,10 @@ struct CalendarPanel: View {
                 if bike > 0 { kindRow(.bike, meters: bike) }
                 if foot > 0 { kindRow(.walk, meters: foot) }
                 LabeledContent("Moving time", value: Fmt.duration(moving))
+                let ascent = rides.reduce(0) { $0 + $1.ascent }
+                if ascent > 0 {
+                    LabeledContent("Elevation gain", value: "↑ " + Fmt.elevation(ascent))
+                }
                 LabeledContent("Municipalities", value: municipalities(rides))
                 if rides.count > 1, let longest = rides.max(by: { $0.ownMeters < $1.ownMeters }) {
                     LabeledContent("Longest", value: "\(store.name(of: longest)) · \(Fmt.distance(longest.ownMeters))")

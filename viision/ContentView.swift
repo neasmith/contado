@@ -24,8 +24,8 @@ struct ContentView: View {
     @State private var gapQueue: [Int] = []                      // «все пропуски подряд»: какие ещё впереди
     @State private var gapQueueTotal = 0                         // сколько всего в этом проходе (0 — не идём подряд)
     @State private var gapsOnly = false                          // в списке — только поездки с пропусками
+    @State private var showCalendar = false                      // в панели Activities открыт календарь
     @State private var period = CalendarPeriod()                 // что выбрано в календаре
-    @State private var pendingRides: [String]?                   // открыть в Activities после смены режима
 
     private let panelSmall: PresentationDetent = .height(110)
     private let panelGap: PresentationDetent = .height(250)
@@ -43,20 +43,13 @@ struct ContentView: View {
                 focusedSegment = nil
                 ridesHere = nil
                 resetCamera()
-                // Пришли из календаря с поездкой — открываем её (несколько — список «Rides here»).
-                if mode == .activities, let ids = pendingRides {
-                    pendingRides = nil
-                    if ids.count == 1, let track = store.tracks.first(where: { $0.id == ids[0] }) {
-                        select(track)
-                    } else {
-                        ridesHere = ids
-                        panelHeight = .medium
-                    }
-                }
             }
-            // В календаре выбрали другой месяц, год или день — камера на его поездки.
+            // Открыли или закрыли календарь, выбрали другой месяц, год или день — камера на показанные поездки.
+            .onChange(of: showCalendar) {
+                if mode == .activities && selectedID == nil { camera = .everything }
+            }
             .onChange(of: period) {
-                if mode == .calendar { camera = .everything }
+                if mode == .activities && showCalendar && selectedID == nil { camera = .everything }
             }
             // Выбрали другую область — камера летит туда.
             .onChange(of: areas.placeFocusID) {
@@ -160,13 +153,12 @@ struct ContentView: View {
                     PartEditCard(track: track, part: partEdit, onAction: applyPart, onCancel: finishPartEdit)
                 } else {
                     ActivitiesPanel(selectedID: selectedID, focusedSegment: focusedSegment, ridesHere: ridesHere,
-                                    gapsOnly: $gapsOnly, onSelect: select, onBack: deselect, onFocus: focus,
+                                    gapsOnly: $gapsOnly, showCalendar: $showCalendar, period: $period,
+                                    onSelect: select, onBack: deselect, onFocus: focus,
                                     onRestoreGap: restoreOneGap, onRestoreAllGaps: restoreAllGaps,
                                     onEditPart: startPartEdit,
                                     onCloseRidesHere: { ridesHere = nil })
                 }
-            case .calendar:
-                CalendarPanel(period: $period, onOpenRide: { openInActivities([$0.id]) })
             case .places:
                 PlacesPanel()
             }
@@ -220,29 +212,24 @@ struct ContentView: View {
         store.tracks.first { $0.id == selectedID }
     }
 
-    /// Поездки на карте: в календаре — только выбранного месяца, года или дня, иначе все.
+    /// Поездки на карте: пока в панели открыт календарь — только выбранного месяца, года или дня, иначе все.
+    private var calendarFilter: Bool { mode == .activities && showCalendar }
+
     private var mapTracks: [Track] {
-        mode == .calendar ? store.tracks.filter { period.contains($0.startDate) } : store.tracks
+        calendarFilter ? store.tracks.filter { period.contains($0.startDate) } : store.tracks
     }
 
     /// Короткий «отпечаток» списка поездок: изменился — значит, карту надо перерисовать.
     /// restoredVersion — восстановили пропуск или поправили поездку; в календаре — ещё выбранное время.
     private var tracksKey: String {
         let base = "\(store.tracks.count)-\(store.tracks.first?.id ?? "")-\(store.tracks.last?.id ?? "")-\(store.restoredVersion)"
-        return mode == .calendar ? base + "-cal-" + period.key : base
+        return calendarFilter ? base + "-cal-" + period.key : base
     }
 
-    /// Открыть поездки в Activities: из календаря или с карты календаря.
-    private func openInActivities(_ ids: [String]) {
-        guard !ids.isEmpty else { return }
-        pendingRides = ids
-        mode = .activities
-    }
-
-    /// В Activities и Calendar — все показанные поездки разом, в Places — открытая область.
+    /// В Activities — все показанные поездки разом, в Places — открытая область.
     private func resetCamera() {
         switch mode {
-        case .activities, .calendar:
+        case .activities:
             camera = .everything
         case .places:
             if let area = areas.placeFocus, let target = areas.shaped(area) { show(target.box) }
@@ -296,9 +283,6 @@ struct ContentView: View {
                 ridesHere = found.map(\.id)
                 if panelHeight == panelSmall { panelHeight = .medium }   // чтобы список было видно
             }
-        case .calendar:
-            // Поездка под пальцем — открыть её в Activities.
-            openInActivities(tap.trackIDs)
         case .places:
             guard let focus = areas.placeFocus else { return }
             let parts = areas.placeMapParts(of: focus)
@@ -633,16 +617,15 @@ private struct MapLayer: View, Equatable {
     }
 }
 
-/// Режимы карты: все поездки, календарь с итогами и места, где был.
+/// Режимы карты: все поездки и места, где был. Календарь — внутри Activities, в панели.
 enum MapMode: CaseIterable, Identifiable {
-    case activities, calendar, places
+    case activities, places
 
     var id: Self { self }
 
     var title: String {
         switch self {
         case .activities: return "Activities"
-        case .calendar: return "Calendar"
         case .places: return "Places"
         }
     }

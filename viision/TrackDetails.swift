@@ -8,6 +8,7 @@
 //
 
 import SwiftUI
+import Charts
 
 struct TrackDetails: View {
     @Environment(TrackStore.self) private var store
@@ -149,6 +150,9 @@ struct TrackDetails: View {
             LabeledContent("Distance", value: Fmt.distance(track.distance))
             LabeledContent("Moving time", value: Fmt.duration(analysis.movingTime))
             LabeledContent("Total time", value: Fmt.duration(track.duration))
+            if track.ascent > 0 || track.descent > 0 {
+                LabeledContent("Elevation", value: "↑ \(Fmt.elevation(track.ascent))   ↓ \(Fmt.elevation(track.descent))")
+            }
             ForEach(SegmentKind.travelKinds, id: \.self) { kind in
                 let meters = analysis.distance(of: kind)
                 if meters > 0 {
@@ -169,6 +173,7 @@ struct TrackDetails: View {
             LabeledContent("Stops", value: stopsSummary)
             ModeBar(analysis: analysis)
                 .padding(.vertical, 4)
+            ElevationProfile(track: track)
         }
     }
 
@@ -286,6 +291,49 @@ private struct SegmentRow: View {
     }
 }
 
+/// Профиль высоты, как в Komoot: высота по пройденному расстоянию. Нет высот в файле — ничего.
+private struct ElevationProfile: View {
+    let track: Track
+
+    var body: some View {
+        let profile = Elevation.profile(points: track.points)
+        if profile.count >= 2, let low = profile.map(\.meters).min(), let high = profile.map(\.meters).max() {
+            // Немного места сверху и снизу, чтобы линия не липла к краям.
+            let pad = max(10, (high - low) * 0.1)
+            let color = (track.analysis.mode == .bike ? SegmentKind.bike : SegmentKind.walk).color
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("Elevation profile").font(.subheadline.weight(.semibold))
+                    Spacer()
+                    Text("\(Fmt.elevation(low)) – \(Fmt.elevation(high))")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                Chart(profile) { point in
+                    AreaMark(x: .value("km", point.km),
+                             yStart: .value("Base", low - pad),
+                             yEnd: .value("m", point.meters))
+                        .foregroundStyle(color.opacity(0.25))
+                    LineMark(x: .value("km", point.km), y: .value("m", point.meters))
+                        .foregroundStyle(color)
+                        .lineStyle(StrokeStyle(lineWidth: 1.5))
+                }
+                .chartYScale(domain: (low - pad)...(high + pad))
+                .chartXAxis {
+                    AxisMarks { value in
+                        AxisGridLine()
+                        AxisValueLabel {
+                            if let km = value.as(Double.self) { Text("\(Int(km)) km") }
+                        }
+                    }
+                }
+                .frame(height: 120)
+            }
+            .padding(.vertical, 4)
+        }
+    }
+}
+
 /// Полоска: какая часть пути на чём.
 private struct ModeBar: View {
     let analysis: TrackAnalysis
@@ -352,6 +400,11 @@ extension SegmentKind {
 enum Fmt {
     static func distance(_ meters: Double) -> String {
         meters < 1000 ? "\(Int(meters.rounded())) m" : String(format: "%.1f km", meters / 1000)
+    }
+
+    /// Высота или набор высоты: «1,240 m».
+    static func elevation(_ meters: Double) -> String {
+        "\(Int(meters.rounded()).formatted()) m"
     }
 
     static func duration(_ seconds: TimeInterval) -> String {

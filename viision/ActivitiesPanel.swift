@@ -2,7 +2,7 @@
 //  ActivitiesPanel.swift
 //  viision
 //
-//  Панель снизу: список активностей, а если поездка выбрана — её подробности.
+//  Панель снизу: список активностей или календарь, а если поездка выбрана — её подробности.
 //
 
 import SwiftUI
@@ -17,6 +17,8 @@ struct ActivitiesPanel: View {
     let focusedSegment: Int?
     let ridesHere: [String]?          // поездки под нажатием на карту (nil — обычный список)
     @Binding var gapsOnly: Bool       // в списке — только поездки с невосстановленными пропусками
+    @Binding var showCalendar: Bool   // вместо списка — календарь (CalendarPanel.swift)
+    @Binding var period: CalendarPeriod   // что выбрано в календаре
     let onSelect: (Track) -> Void     // нажали на поездку в списке
     let onBack: () -> Void            // «назад» из подробностей
     let onFocus: (Int) -> Void        // нажали на кусок в хронологии
@@ -33,6 +35,8 @@ struct ActivitiesPanel: View {
                              onEditPart: onEditPart)
             } else if let ids = ridesHere {
                 ridesHereList(ids)
+            } else if showCalendar {
+                CalendarPanel(period: $period, onOpenRide: onSelect, onClose: { showCalendar = false })
             } else {
                 activityList
             }
@@ -117,6 +121,16 @@ struct ActivitiesPanel: View {
                 }
                 Spacer()
                 if store.isBusy || store.isSyncing { ProgressView() }
+                // Календарь: поездки и итоги по месяцам и годам.
+                Button {
+                    showCalendar = true
+                } label: {
+                    Image(systemName: "calendar")
+                        .font(.title3.weight(.semibold))
+                        .frame(width: 32, height: 32)
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.circle)
                 // Komoot: подключить или синхронизировать.
                 Button {
                     showKomoot = true
@@ -309,7 +323,9 @@ struct TrackRow: View {
                 .foregroundStyle(.primary)
                 .lineLimit(1)
             Text("\(track.startDate.formatted(date: .abbreviated, time: .shortened)) · \(track.activityType ?? "unknown")")
-            Text("\(String(format: "%.1f km", track.distance / 1000)) · \(duration) · \(track.points.count) points")
+            Text(track.ascent > 0
+                 ? "\(String(format: "%.1f km", track.distance / 1000)) · \(duration) · ↑ \(Fmt.elevation(track.ascent))"
+                 : "\(String(format: "%.1f km", track.distance / 1000)) · \(duration)")
             let gaps = track.openGaps.count
             if gaps > 0 {
                 Label(gaps == 1 ? "1 GPS gap" : "\(gaps) GPS gaps",
