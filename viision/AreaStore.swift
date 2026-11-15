@@ -44,6 +44,8 @@ import Observation
     private(set) var regionsVersion = 0
     /// Номер области → сколько поездок через неё прошло.
     private(set) var visits: [Int64: Int] = [:]
+    /// Признак поездки (visitKey) → через какие области она прошла. Для календаря: коммуны за месяц.
+    private(set) var rideVisits: [String: [Int64]] = [:]
     /// Номер страны, региона или провинции → посещённые коммуны.
     private(set) var stats: [Int64: PlaceStats] = [:]
     /// Что открыто в Places. nil — вся страна.
@@ -88,6 +90,17 @@ import Observation
     func children(of region: Region) -> [Region] { childrenByID[region.id] ?? [] }
 
     func rides(in region: Region) -> Int { visits[region.id] ?? 0 }
+
+    /// Коммуны, через которые прошли эти поездки. Пока Places не посчитан — пусто.
+    func comuni(of tracks: [Track]) -> Set<Int64> {
+        var result = Set<Int64>()
+        for track in tracks {
+            for id in rideVisits[track.visitKey] ?? [] where byID[id]?.level == 8 {
+                result.insert(id)
+            }
+        }
+        return result
+    }
 
     /// Сама область, если у неё есть контур, иначе ближайшая область выше, у которой он есть.
     func shaped(_ region: Region) -> Region? {
@@ -402,6 +415,7 @@ import Observation
             for id in regionIDs { counted[id, default: 0] += 1 }
         }
         visits = counted
+        rideVisits = perRide
         visitsKey = key
 
         // Посещённые коммуны — во все области выше: провинцию, регион, страну.

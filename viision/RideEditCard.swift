@@ -4,7 +4,7 @@
 //
 //  Правка части поездки на экране: какая часть выбрана (PartEdit) и карточка в панели снизу.
 //  Часть выбирается оранжевыми ручками на карте (их тащат вдоль поездки) или нажатием на поездку.
-//  Что можно сделать с частью: поменять вид, пометить как плохой GPS (станет пропуском —
+//  Что можно сделать с частью: поменять вид, перерисовать путь (плохой GPS: часть станет пропуском —
 //  и сразу восстановление пути), обрезать начало или конец поездки.
 //
 
@@ -67,8 +67,10 @@ struct PartEditCard: View {
                     Label("Type", systemImage: "arrow.triangle.swap")
                 }
                 .menuStyle(.button)
-                // Плохой GPS — только в середине: у начала и конца это просто обрезка.
-                Button("Bad GPS", systemImage: "antenna.radiowaves.left.and.right.slash") { onAction(.badGPS) }
+                // Перерисовать путь (плохой GPS) — только в середине: у начала и конца это просто обрезка.
+                Button("Redraw route", systemImage: "point.topleft.down.to.point.bottomright.curvepath") {
+                    onAction(.badGPS)
+                }
                     .disabled(atStart || atEnd)
                 Button(trimTitle, systemImage: "scissors") { onAction(.trim) }
                     .disabled(atStart == atEnd)

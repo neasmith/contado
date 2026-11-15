@@ -261,7 +261,7 @@ final class MapCoordinator: NSObject {
         if drawnAreas != areas || drawnAreaStyle != scene.style {
             drawnAreas = areas
             drawnAreaStyle = scene.style
-            let shapes = scene.mode == .activities
+            let shapes = scene.mode != .places
                 ? MapShapes.AreaShapes.empty
                 : MapShapes.areas(focus: scene.focus, children: scene.areaChildren,
                                   outlines: scene.outlines, style: scene.style)
@@ -867,7 +867,7 @@ enum MapLayers {
         return NSExpression(mglJSONObject: json)
     }
 
-    /// Все поездки: в Activities — цветные (или серые, если выбрана одна),
+    /// Все поездки: в Activities и Calendar — цветные (или серые, если выбрана одна),
     /// в Places — серый фон под областями.
     static func styleTracks(in style: MLNStyle, mode: MapMode, hasSelection: Bool) {
         guard let thick = style.layer(withIdentifier: "\(tracks)-thick") as? MLNLineStyleLayer,
@@ -875,10 +875,10 @@ enum MapLayers {
         let restored = style.layer(withIdentifier: "\(tracks)-restored") as? MLNLineStyleLayer
         let casing = style.layer(withIdentifier: "\(tracks)-casing")
         // Обводка — только когда все поездки цветные (в Activities, ничего не выбрано).
-        let colorful = mode == .activities && !hasSelection
+        let colorful = mode != .places && !hasSelection
         casing?.isVisible = colorful
         let color: NSExpression
-        if mode != .activities {
+        if mode == .places {
             color = NSExpression(forConstantValue: UIColor.systemGray.withAlphaComponent(0.5))
         } else if hasSelection {
             color = NSExpression(forConstantValue: UIColor.systemGray.withAlphaComponent(0.45))

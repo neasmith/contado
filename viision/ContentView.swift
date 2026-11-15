@@ -24,6 +24,8 @@ struct ContentView: View {
     @State private var gapQueue: [Int] = []                      // «все пропуски подряд»: какие ещё впереди
     @State private var gapQueueTotal = 0                         // сколько всего в этом проходе (0 — не идём подряд)
     @State private var gapsOnly = false                          // в списке — только поездки с пропусками
+    @State private var period = CalendarPeriod()                 // что выбрано в календаре
+    @State private var pendingRides: [String]?                   // открыть в Activities после смены режима
 
     private let panelSmall: PresentationDetent = .height(110)
     private let panelGap: PresentationDetent = .height(250)
@@ -41,6 +43,20 @@ struct ContentView: View {
                 focusedSegment = nil
                 ridesHere = nil
                 resetCamera()
+                // Пришли из календаря с поездкой — открываем её (несколько — список «Rides here»).
+                if mode == .activities, let ids = pendingRides {
+                    pendingRides = nil
+                    if ids.count == 1, let track = store.tracks.first(where: { $0.id == ids[0] }) {
+                        select(track)
+                    } else {
+                        ridesHere = ids
+                        panelHeight = .medium
+                    }
+                }
+            }
+            // В календаре выбрали другой месяц, год или день — камера на его поездки.
+            .onChange(of: period) {
+                if mode == .calendar { camera = .everything }
             }
             // Выбрали другую область — камера летит туда.
             .onChange(of: areas.placeFocusID) {
@@ -48,11 +64,11 @@ struct ContentView: View {
             }
             // Области собраны заново (появились или поменялись границы) — камера летит к ним.
             .onChange(of: areas.regionsVersion) {
-                if mode != .activities { resetCamera() }
+                if mode == .places { resetCamera() }
             }
             // Ленивая подготовка: контуры только для того, что сейчас на карте.
             .onChange(of: shownAreasKey, initial: true) {
-                if mode != .activities { areas.ensureOutlines(for: shownAreas) }
+                if mode == .places { areas.ensureOutlines(for: shownAreas) }
             }
             // Загрузка или импорт закончились — показываем всё и сразу, в фоне готовим Places,
             // чтобы к моменту, когда его откроют, всё было посчитано.
@@ -87,7 +103,7 @@ struct ContentView: View {
     /// что на ней нарисовано, или камера, а не при каждом движении панели.
     private var mapLayer: some View {
         let children = mapChildren    // считаем один раз: у Италии это могут быть тысячи коммун
-        return MapLayer(scene: MapScene(tracks: store.tracks,
+        return MapLayer(scene: MapScene(tracks: mapTracks,
                                         tracksKey: tracksKey,
                                         selectedID: selectedID,
                                         focusedSegment: focusedSegment,
@@ -149,6 +165,8 @@ struct ContentView: View {
                                     onEditPart: startPartEdit,
                                     onCloseRidesHere: { ridesHere = nil })
                 }
+            case .calendar:
+                CalendarPanel(period: $period, onOpenRide: { openInActivities([$0.id]) })
             case .places:
                 PlacesPanel()
             }
@@ -202,16 +220,29 @@ struct ContentView: View {
         store.tracks.first { $0.id == selectedID }
     }
 
-    /// Короткий «отпечаток» списка поездок: изменился — значит, карту надо перерисовать.
-    /// restoredVersion — восстановили или убрали пропуск.
-    private var tracksKey: String {
-        "\(store.tracks.count)-\(store.tracks.first?.id ?? "")-\(store.tracks.last?.id ?? "")-\(store.restoredVersion)"
+    /// Поездки на карте: в календаре — только выбранного месяца, года или дня, иначе все.
+    private var mapTracks: [Track] {
+        mode == .calendar ? store.tracks.filter { period.contains($0.startDate) } : store.tracks
     }
 
-    /// В Activities — все поездки разом, в Places — открытая область.
+    /// Короткий «отпечаток» списка поездок: изменился — значит, карту надо перерисовать.
+    /// restoredVersion — восстановили пропуск или поправили поездку; в календаре — ещё выбранное время.
+    private var tracksKey: String {
+        let base = "\(store.tracks.count)-\(store.tracks.first?.id ?? "")-\(store.tracks.last?.id ?? "")-\(store.restoredVersion)"
+        return mode == .calendar ? base + "-cal-" + period.key : base
+    }
+
+    /// Открыть поездки в Activities: из календаря или с карты календаря.
+    private func openInActivities(_ ids: [String]) {
+        guard !ids.isEmpty else { return }
+        pendingRides = ids
+        mode = .activities
+    }
+
+    /// В Activities и Calendar — все показанные поездки разом, в Places — открытая область.
     private func resetCamera() {
         switch mode {
-        case .activities:
+        case .activities, .calendar:
             camera = .everything
         case .places:
             if let area = areas.placeFocus, let target = areas.shaped(area) { show(target.box) }
@@ -265,6 +296,9 @@ struct ContentView: View {
                 ridesHere = found.map(\.id)
                 if panelHeight == panelSmall { panelHeight = .medium }   // чтобы список было видно
             }
+        case .calendar:
+            // Поездка под пальцем — открыть её в Activities.
+            openInActivities(tap.trackIDs)
         case .places:
             guard let focus = areas.placeFocus else { return }
             let parts = areas.placeMapParts(of: focus)
@@ -599,15 +633,16 @@ private struct MapLayer: View, Equatable {
     }
 }
 
-/// Режимы карты: все поездки и места, где был.
+/// Режимы карты: все поездки, календарь с итогами и места, где был.
 enum MapMode: CaseIterable, Identifiable {
-    case activities, places
+    case activities, calendar, places
 
     var id: Self { self }
 
     var title: String {
         switch self {
         case .activities: return "Activities"
+        case .calendar: return "Calendar"
         case .places: return "Places"
         }
     }
