@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Панель режима Places: где ты был. Италия → регионы → провинции → коммуны,
-/// и сколько коммун ты посетил в каждой области. Нажатие на часть — перейти внутрь.
+/// и какую долю коммун, провинций и регионов ты посетил. Нажатие на часть — перейти внутрь.
 /// У Италии и региона можно выбрать, чем смотреть: регионами, провинциями или сразу коммунами.
 struct PlacesPanel: View {
     @Environment(TrackStore.self) private var store
@@ -49,42 +49,32 @@ struct PlacesPanel: View {
         }
     }
 
-    /// У области — посещённые коммуны, у коммуны — поездки и кнопка «в мои города».
+    /// У коммуны — была ли там и сколько поездок. У области — сколько посещено коммун,
+    /// а у страны и регионов ещё провинций и регионов: «12 of 55 municipalities · 22%».
     @ViewBuilder
     private func summary(for focus: Region) -> some View {
         if focus.level == 8 {
             Text(areas.rides(in: focus) > 0 ? "Visited · \(ridesText(areas.rides(in: focus)))" : "Not visited yet")
                 .foregroundStyle(.secondary)
-            if areas.isCity(focus) {
-                Label("In My cities", systemImage: "checkmark.circle")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .padding(.top, 4)
-            } else {
-                Button {
-                    areas.addCity(focus)
-                } label: {
-                    Label("Add to My cities", systemImage: "plus.circle")
+        } else {
+            if let comuni = areas.partStats(of: focus, .comuni) {
+                Text(statsText(comuni, "municipalities")).font(.headline)
+            }
+            ForEach([AreaStore.PlaceGrouping.provinces, .regions], id: \.self) { kind in
+                if let parts = areas.partStats(of: focus, kind) {
+                    Text(statsText(parts, kind == .regions ? "regions" : "provinces"))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.borderedProminent)
-                .padding(.top, 4)
             }
-        } else if let stats = areas.stats[focus.id] {
-            Text("\(stats.visited) of \(stats.total) municipalities · \(percent(stats.visited, of: stats.total))")
-                .font(.headline)
-            let parts = areas.placeParts(of: focus).filter { $0.level < 8 }
-            if !parts.isEmpty {
-                let visitedParts = parts.filter { areas.rides(in: $0) > 0 }.count
-                let partsName = areas.grouping(of: focus) == .regions ? "regions" : "provinces"
-                Text("\(visitedParts) of \(parts.count) \(partsName) · \(ridesText(areas.rides(in: focus)))")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            } else {
-                Text(ridesText(areas.rides(in: focus)))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
+            Text(ridesText(areas.rides(in: focus)))
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
         }
+    }
+
+    private func statsText(_ stats: AreaStore.PlaceStats, _ name: String) -> String {
+        "\(stats.visited) of \(stats.total) \(name) · \(percent(stats.visited, of: stats.total))"
     }
 
     /// Переключатель «Регионы / Провинции / Коммуны» у Италии и «Провинции / Коммуны» у региона.
@@ -116,14 +106,7 @@ struct PlacesPanel: View {
         let title = areas.grouping(of: focus)?.title ?? focus.childrenTitle
 
         return List {
-            if children.isEmpty {
-                if focus.level == 8 {
-                    Text(areas.isCity(focus)
-                         ? "Open it in Cities to see its streets and districts."
-                         : "Add it to My cities to see its streets and districts.")
-                        .foregroundStyle(.secondary)
-                }
-            } else {
+            if !children.isEmpty {
                 Section(title) {
                     ForEach(visited) { row($0, in: focus) }
                     if !notVisited.isEmpty {
@@ -196,34 +179,19 @@ struct PlacesPanel: View {
     }
 }
 
-/// Общая строка состояния для Places и Cities: загрузка, подсчёт, скачивание, ошибки.
+/// Строка состояния Places: загрузка, подсчёт, ошибки.
 struct AreasStatusLine: View {
     @Environment(TrackStore.self) private var store
     @Environment(AreaStore.self) private var areas
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            if let city = areas.downloading {
-                HStack(spacing: 8) {
-                    ProgressView()
-                    Text("Downloading streets of \(city)…")
-                }
-                .foregroundStyle(.secondary)
-            }
-            if let error = areas.downloadError {
-                Text(error).foregroundStyle(.red)
-                Button("Try again") {
-                    areas.restart()
-                }
-            }
             switch areas.status {
             case .loading:
                 // Пока грузятся поездки, подготовка областей ещё не началась.
                 Text(store.isBusy ? "Loading rides…" : "Loading the map of Italy…").foregroundStyle(.secondary)
             case .counting:
                 Text("Counting rides…").foregroundStyle(.secondary)
-            case .calculating(let done, let total):
-                Text("Calculating streets: \(min(done + 1, total)) of \(total)…").foregroundStyle(.secondary)
             case .ready:
                 EmptyView()
             case .failed(let message):

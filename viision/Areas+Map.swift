@@ -1,13 +1,9 @@
 import SwiftUI
 import CoreLocation
 
-/// Цвета областей. Красного нет — он у контура выбранной области.
+/// Цвет посещённых мест в Places. Красного нет — он у контура выбранной области.
 enum AreaPalette {
-    static let colors: [Color] = [.yellow, .green, .cyan, .pink, .mint, .orange, .purple, .teal, .indigo, .brown]
-    /// Посещённые места в Places и мои города в Cities.
     static let visited = Color.orange
-
-    static func color(_ index: Int) -> Color { colors[index % colors.count] }
 }
 
 extension AreaOutline {
@@ -28,17 +24,10 @@ extension Region {
     }
 }
 
-extension Array where Element == Region {
-    /// Общая рамка нескольких областей (например, всех моих городов).
-    var box: GeoBox? { GeoBox.combined(compactMap(\.box)) }
-}
-
 /// Как раскрашивать части области на карте.
 enum AreaMapStyle: Equatable {
     /// Places: посещённые — цветом, остальные — тонкой серой линией.
     case visited(Set<Int64>)
-    /// Cities: у каждой части свой цвет.
-    case palette
 }
 
 /// Цвета одной части области на карте.
@@ -54,9 +43,6 @@ struct AreaLook {
             return ids.contains(child.id)
                 ? AreaLook(fill: AreaPalette.visited, fillOpacity: 0.3, border: AreaPalette.visited, borderOpacity: 1)
                 : AreaLook(fill: .clear, fillOpacity: 0, border: .gray, borderOpacity: 0.5)
-        case .palette:
-            let color = AreaPalette.color(index)
-            return AreaLook(fill: color, fillOpacity: 0.15, border: color, borderOpacity: 1)
         }
     }
 }

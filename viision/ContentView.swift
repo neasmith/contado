@@ -30,19 +30,11 @@ struct ContentView: View {
                 selectedID = nil
                 focusedSegment = nil
                 ridesHere = nil
-                areas.cityCandidateID = nil
                 resetCamera()
             }
-            // Выбрали другую область или город — камера летит туда.
+            // Выбрали другую область — камера летит туда.
             .onChange(of: areas.placeFocusID) {
                 if mode == .places { resetCamera() }
-            }
-            .onChange(of: areas.cityFocusID) {
-                if mode == .cities { resetCamera() }
-                areas.loadStreets(for: areas.cityFocus)
-            }
-            .onChange(of: areas.cities) {
-                if mode == .cities { resetCamera() }
             }
             // Области собраны заново (появились или поменялись границы) — камера летит к ним.
             .onChange(of: areas.regionsVersion) {
@@ -52,8 +44,8 @@ struct ContentView: View {
             .onChange(of: shownAreasKey, initial: true) {
                 if mode != .activities { areas.ensureOutlines(for: shownAreas) }
             }
-            // Загрузка или импорт закончились — показываем всё и сразу, в фоне, готовим Places и Cities,
-            // чтобы к моменту, когда их откроют, всё было посчитано.
+            // Загрузка или импорт закончились — показываем всё и сразу, в фоне готовим Places,
+            // чтобы к моменту, когда его откроют, всё было посчитано.
             .onChange(of: store.isBusy) {
                 if !store.isBusy {
                     resetCamera()
@@ -88,22 +80,11 @@ struct ContentView: View {
                                         areaChildren: children,
                                         outlines: areas.outlines,
                                         style: areaStyle(children),
-                                        areasKey: areasKey(children),
-                                        streets: mapStreets,
-                                        heat: areas.myHeat,
-                                        heatKey: areas.heatKey,
-                                        outside: areas.outside),
+                                        areasKey: areasKey(children)),
                         camera: camera,
                         panel: mapPanel,
                         onTap: handleTap)
             .equatable()
-    }
-
-    /// Улицы на карте: только в Cities, когда открыт город или его квартал.
-    private var mapStreets: CityStreets? {
-        guard mode == .cities, let focus = areas.cityFocus,
-              let streets = areas.cityStreets, streets.cityID == areas.cityOf(focus)?.id else { return nil }
-        return streets
     }
 
     private var mapPanel: MapPanel {
@@ -131,8 +112,6 @@ struct ContentView: View {
                                 onCloseRidesHere: { ridesHere = nil })
             case .places:
                 PlacesPanel()
-            case .cities:
-                CitiesPanel()
             }
         }
         .environment(store)
@@ -143,29 +122,15 @@ struct ContentView: View {
         .interactiveDismissDisabled()
     }
 
-    /// Выбранная область на карте: в Places — открытая область, в Cities — открытый город.
+    /// Выбранная область на карте: в Places — открытая область.
     private var mapFocus: Region? {
-        switch mode {
-        case .activities: return nil
-        case .places: return areas.placeFocus
-        case .cities: return areas.cityCandidate ?? areas.cityFocus   // коммуна из карточки — обведена
-        }
+        mode == .places ? areas.placeFocus : nil
     }
 
-    /// Части на карте: в Places — части открытой области по выбранной группировке,
-    /// в Cities — кварталы города или, если город не открыт, все мои города.
+    /// Части на карте: в Places — части открытой области по выбранной группировке.
     private var mapChildren: [Region] {
-        switch mode {
-        case .activities:
-            return []
-        case .places:
-            guard let focus = areas.placeFocus else { return [] }
-            return areas.placeMapParts(of: focus)
-        case .cities:
-            guard let focus = areas.cityFocus else { return areas.cityRegions }
-            let city = areas.cityOf(focus) ?? focus
-            return areas.children(of: city).filter { $0.level == 10 }
-        }
+        guard mode == .places, let focus = areas.placeFocus else { return [] }
+        return areas.placeMapParts(of: focus)
     }
 
     /// Области на карте сейчас: выбранная и её части.
@@ -180,14 +145,9 @@ struct ContentView: View {
             + "-\(areas.regionsVersion)-\(areas.outlines.count)"
     }
 
-    /// Places: посещённые части — цветом. Cities: список городов — одним цветом,
-    /// кварталы открытого города — каждый своим.
+    /// Places: посещённые части — цветом.
     private func areaStyle(_ children: [Region]) -> AreaMapStyle {
-        switch mode {
-        case .activities: return .palette
-        case .places: return .visited(areas.visitedIDs(among: children))
-        case .cities: return areas.cityFocus == nil ? .visited(Set(areas.cities)) : .palette
-        }
+        .visited(mode == .places ? areas.visitedIDs(among: children) : [])
     }
 
     /// Короткий «отпечаток» областей: изменился — значит, карту надо перерисовать.
@@ -195,7 +155,7 @@ struct ContentView: View {
         let focusID = mapFocus?.id ?? 0
         let first = children.first?.id ?? 0
         let last = children.last?.id ?? 0
-        return "\(focusID)-\(children.count)-\(first)-\(last)-\(areas.outlines.count)-\(areas.visits.count)-\(areas.cities.count)"
+        return "\(focusID)-\(children.count)-\(first)-\(last)-\(areas.outlines.count)-\(areas.visits.count)"
     }
 
     private var selectedTrack: Track? {
@@ -207,20 +167,13 @@ struct ContentView: View {
         "\(store.tracks.count)-\(store.tracks.first?.id ?? "")-\(store.tracks.last?.id ?? "")"
     }
 
-    /// В Activities — все поездки разом, в Places — открытая область,
-    /// в Cities — открытый город или все мои города.
+    /// В Activities — все поездки разом, в Places — открытая область.
     private func resetCamera() {
         switch mode {
         case .activities:
             camera = .everything
         case .places:
             if let area = areas.placeFocus, let target = areas.shaped(area) { show(target.box) }
-        case .cities:
-            if let area = areas.cityFocus, let target = areas.shaped(area) {
-                show(target.box)
-            } else {
-                show(areas.cityRegions.box)
-            }
         }
     }
 
@@ -233,19 +186,13 @@ struct ContentView: View {
     }
 
     /// Нажали на карту. Activities — поездка под пальцем (одна — сразу открываем,
-    /// несколько — список «Rides here»). Places и Cities — часть области под пальцем.
+    /// несколько — список «Rides here»). Places — часть области под пальцем.
     private func handleTap(_ tap: MapTap) {
         let latitude = tap.coordinate.latitude
         let longitude = tap.coordinate.longitude
         switch mode {
         case .activities:
-            var found = store.tracks.filter { tap.trackIDs.contains($0.id) }
-            // Нажали на улицу тепловой карты: сырых треков там нет — ищем поездки рядом с точкой
-            // (не ближе 20 м: GPS ошибается, а по улице поездка могла пройти другой стороной).
-            if found.isEmpty, tap.onHeat {
-                found = StreetHeat.rides(nearLatitude: latitude, longitude: longitude, in: store.tracks,
-                                         radius: max(20, 22 * tap.metersPerPoint))
-            }
+            let found = store.tracks.filter { tap.trackIDs.contains($0.id) }
             if found.count == 1, let track = found.first {
                 ridesHere = nil
                 select(track)
@@ -260,28 +207,6 @@ struct ContentView: View {
             let parts = areas.placeMapParts(of: focus)
             if let part = areas.area(at: latitude, longitude, among: parts) {
                 areas.setPlaceFocus(part)
-            }
-        case .cities:
-            if let focus = areas.cityFocus, let city = areas.cityOf(focus) {
-                // Открыт город или квартал: нажатие внутри города выбирает квартал.
-                let districts = areas.children(of: city).filter { $0.level == 10 }
-                if let district = areas.area(at: latitude, longitude, among: districts) {
-                    areas.cityCandidateID = nil
-                    areas.cityFocusID = district.id
-                    return
-                }
-                if areas.area(at: latitude, longitude, among: [city]) != nil { return }
-            }
-            if let city = areas.area(at: latitude, longitude, among: areas.cityRegions) {
-                // Город из «Моих городов» — открываем.
-                areas.cityCandidateID = nil
-                areas.cityFocusID = city.id
-            } else if let comune = areas.comune(at: latitude, longitude) {
-                // Город не из списка — карточка с кнопкой «Add to My cities».
-                areas.cityCandidateID = comune.id
-                if panelHeight == panelSmall { panelHeight = .medium }
-            } else {
-                areas.cityCandidateID = nil
             }
         }
     }
@@ -306,7 +231,7 @@ struct ContentView: View {
         camera = .box(track.box(of: track.analysis.segments[index]))
     }
 
-    /// Подлёт к рамке: области, городу, всем моим городам. Место под панель карта оставит сама.
+    /// Подлёт к рамке области. Место под панель карта оставит сама.
     private func show(_ box: GeoBox?) {
         guard let box else { return }
         camera = .box(box)
@@ -332,9 +257,9 @@ private struct MapLayer: View, Equatable {
     }
 }
 
-/// Режимы карты. Heatmap добавим позже.
+/// Режимы карты: все поездки и места, где был.
 enum MapMode: CaseIterable, Identifiable {
-    case activities, places, cities
+    case activities, places
 
     var id: Self { self }
 
@@ -342,7 +267,6 @@ enum MapMode: CaseIterable, Identifiable {
         switch self {
         case .activities: return "Activities"
         case .places: return "Places"
-        case .cities: return "Cities"
         }
     }
 }

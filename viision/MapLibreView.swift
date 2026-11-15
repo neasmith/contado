@@ -5,8 +5,7 @@
 //  Карта MapLibre внутри SwiftUI. Подложка — стиль Liberty от OpenFreeMap
 //  (бесплатно, без ключа), поверх неё — тени рельефа из открытых данных высот
 //  (AWS Terrain Tiles, тоже без ключа). Всё наше — свои слои поверх подложки:
-//  поездки, тепловая карта моих городов, выбранная поездка, кусок из хронологии,
-//  остановки, области.
+//  поездки, выбранная поездка, кусок из хронологии, остановки, области.
 //  Слои создаются один раз; при изменениях меняются только их данные и цвета.
 //
 
@@ -33,8 +32,6 @@ struct MapCameraTarget: Equatable {
 struct MapTap {
     let coordinate: CLLocationCoordinate2D
     let trackIDs: [String]
-    let onHeat: Bool                // попали в улицу тепловой карты (сырых треков там нет)
-    let metersPerPoint: Double      // сколько метров в одной точке экрана при этом приближении
 }
 
 /// Подложка карты: стиль Liberty от OpenFreeMap — бесплатно, без ключа и без лимитов.
@@ -60,23 +57,12 @@ struct MapScene {
     var outlines: [Int64: AreaOutline]
     var style: AreaMapStyle
     var areasKey: String
-    var streets: CityStreets?           // улицы открытого в Cities города
-    var heat: [CityHeat]                // тепловые карты моих городов (видны в Activities)
-    var heatKey: String
-    var outside: OutsidePieces?         // поездки без кусков внутри этих городов
-
-    var streetsKey: String {
-        guard let streets else { return "" }
-        return "\(streets.cityID)-\(streets.all.count)-\(streets.covered.count)"
-    }
 
     /// Нарисовано то же самое (тысячи точек не сравниваем — только ключи).
     func looksSame(as other: MapScene) -> Bool {
         tracksKey == other.tracksKey && selectedID == other.selectedID
             && focusedSegment == other.focusedSegment && mode == other.mode
             && focus?.id == other.focus?.id && areasKey == other.areasKey && style == other.style
-            && streetsKey == other.streetsKey
-            && heatKey == other.heatKey && outside?.key == other.outside?.key
     }
 }
 
@@ -141,8 +127,6 @@ final class MapCoordinator: NSObject {
     private var drawnLook: String?
     private var drawnAreas: String?
     private var drawnAreaStyle: AreaMapStyle?
-    private var drawnStreets: String?
-    private var drawnHeat: String?
     private var movedCameraID: UUID?
     private var hasMoved = false
 
@@ -166,8 +150,6 @@ final class MapCoordinator: NSObject {
         drawnLook = nil
         drawnAreas = nil
         drawnAreaStyle = nil
-        drawnStreets = nil
-        drawnHeat = nil
         if let scene { draw(scene, in: style) }
         if let camera { move(to: camera) }
     }
@@ -175,22 +157,10 @@ final class MapCoordinator: NSObject {
     // MARK: Рисование
 
     private func draw(_ scene: MapScene, in style: MLNStyle) {
-        // В Activities внутри моих городов вместо сырых треков — тепловая карта,
-        // поэтому треки берём обрезанными по границам этих городов.
-        let clipped = scene.mode == .activities ? scene.outside : nil
-        let tracksKey = "\(scene.tracksKey)|\(clipped?.key ?? "raw")"
-        let tracksChanged = drawnTracks != tracksKey
+        let tracksChanged = drawnTracks != scene.tracksKey
         if tracksChanged {
-            drawnTracks = tracksKey
-            let items: [(track: String, pieces: [MapPiece])] = scene.tracks.map { track in
-                (track: track.id, pieces: clipped?.pieces[track.id] ?? track.mapPieces)
-            }
-            set(MapLayers.tracks, MapShapes.lines(items), in: style)
-        }
-
-        if drawnHeat != scene.heatKey {
-            drawnHeat = scene.heatKey
-            set(MapLayers.heat, MapShapes.heat(scene.heat), in: style)
+            drawnTracks = scene.tracksKey
+            set(MapLayers.tracks, MapShapes.lines(scene.tracks.map { (track: $0.id, pieces: $0.mapPieces) }), in: style)
         }
 
         let selected = scene.tracks.first { $0.id == scene.selectedID }
@@ -210,18 +180,10 @@ final class MapCoordinator: NSObject {
             set(MapLayers.stopFocus, MapShapes.stops(stops), in: style)
         }
 
-        // Улицы открытого города: все — серым, пройденные куски — цветом. Треки при этом прячем.
-        if drawnStreets != scene.streetsKey {
-            drawnStreets = scene.streetsKey
-            set(MapLayers.streetsAll, MapShapes.paths(scene.streets?.all ?? []), in: style)
-            set(MapLayers.streetsCovered, MapShapes.paths(scene.streets?.covered ?? []), in: style)
-        }
-
-        let look = "\(scene.mode)-\(scene.selectedID != nil)-\(scene.streets != nil)"
+        let look = "\(scene.mode)-\(scene.selectedID != nil)"
         if drawnLook != look {
             drawnLook = look
-            MapLayers.styleTracks(in: style, mode: scene.mode, hasSelection: scene.selectedID != nil,
-                                  hidden: scene.streets != nil)
+            MapLayers.styleTracks(in: style, mode: scene.mode, hasSelection: scene.selectedID != nil)
         }
 
         let areas = "\(scene.mode)-\(scene.areasKey)"
@@ -246,26 +208,20 @@ final class MapCoordinator: NSObject {
     // MARK: Нажатие
 
     /// Какие поездки под пальцем: ищем линии треков в квадрате 44×44 точки вокруг нажатия.
-    /// На тепловой карте номеров поездок нет — там только отмечаем, что попали в улицу.
     @objc func handleTap(_ gesture: UITapGestureRecognizer) {
         guard gesture.state == .ended, let mapView else { return }
         let point = gesture.location(in: mapView)
         let coordinate = mapView.convert(point, toCoordinateFrom: mapView)
         let rect = CGRect(x: point.x - 22, y: point.y - 22, width: 44, height: 44)
         let layers: Set<String> = ["\(MapLayers.tracks)-thick", "\(MapLayers.tracks)-thin",
-                                   "\(MapLayers.selected)-thick", "\(MapLayers.selected)-thin",
-                                   MapLayers.heat]
+                                   "\(MapLayers.selected)-thick", "\(MapLayers.selected)-thin"]
         var ids: [String] = []
-        var onHeat = false
         for feature in mapView.visibleFeatures(in: rect, styleLayerIdentifiers: layers) {
-            if let id = feature.attribute(forKey: "track") as? String {
-                if !ids.contains(id) { ids.append(id) }
-            } else if feature.attribute(forKey: "count") != nil {
-                onHeat = true
+            if let id = feature.attribute(forKey: "track") as? String, !ids.contains(id) {
+                ids.append(id)
             }
         }
-        onTap?(MapTap(coordinate: coordinate, trackIDs: ids, onHeat: onHeat,
-                      metersPerPoint: mapView.metersPerPoint(atLatitude: coordinate.latitude)))
+        onTap?(MapTap(coordinate: coordinate, trackIDs: ids))
     }
 
     // MARK: Камера
@@ -314,8 +270,7 @@ extension MapCoordinator: MLNMapViewDelegate {
 
 /// Наши источники данных и слои на карте. Снизу вверх:
 /// (вода и леса подложки) → тени рельефа → (реки, дома, дороги подложки) → заливка областей → все поездки →
-/// тепловая карта моих городов → улицы города (все и пройденные) → границы областей → контур выбранной области →
-/// выбранная поездка → кусок из хронологии → (подписи подложки) → подписи областей → остановки.
+/// границы областей → контур выбранной области → выбранная поездка → кусок из хронологии → (подписи подложки) → подписи областей → остановки.
 enum MapLayers {
     static let tracks = "v-tracks"
     static let selected = "v-selected"
@@ -327,9 +282,6 @@ enum MapLayers {
     static let areaFocus = "v-area-focus"
     static let areaLabels = "v-area-labels"
     static let relief = "v-relief"
-    static let streetsAll = "v-streets-all"
-    static let streetsCovered = "v-streets-covered"
-    static let heat = "v-heat"
 
     /// Высоты: открытый набор AWS Terrain Tiles (формат Terrarium), до 15-го приближения.
     private static let reliefTiles = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
@@ -342,33 +294,11 @@ enum MapLayers {
         return NSExpression(mglJSONObject: json)
     }()
 
-    /// Тепловая карта: цвет улицы по числу поездок.
-    /// 1 — светло-синий, 2–3 — синий, 4–9 — тёмно-синий, 10 и больше — фиолетовый.
-    private static let heatColors: NSExpression = {
-        let json: [Any] = ["to-color", ["step", ["get", "count"],
-                                        "rgba(110, 170, 255, 1)",
-                                        2, "rgba(0, 110, 255, 1)",
-                                        4, "rgba(20, 60, 200, 1)",
-                                        10, "rgba(120, 40, 200, 1)"]]
-        return NSExpression(mglJSONObject: json)
-    }()
-
-    /// Толщина улицы тепловой карты: растёт с приближением, а частые улицы чуть толще.
-    private static let heatWidth: NSExpression = {
-        func byCount(_ base: Double) -> [Any] {
-            ["step", ["get", "count"], base, 4, base * 1.15, 10, base * 1.35]
-        }
-        let json: [Any] = ["interpolate", ["linear"], ["zoom"],
-                           5, byCount(1.5), 10, byCount(2.5), 14, byCount(4.5), 17, byCount(7)]
-        return NSExpression(mglJSONObject: json)
-    }()
-
     static func add(to style: MLNStyle) {
         addRelief(to: style)
 
         var sources: [String: MLNShapeSource] = [:]
-        for id in [tracks, selected, focused, stops, stopFocus, areaFill, areaLine, areaFocus, areaLabels,
-                   streetsAll, streetsCovered, heat] {
+        for id in [tracks, selected, focused, stops, stopFocus, areaFill, areaLine, areaFocus, areaLabels] {
             if let old = style.source(withIdentifier: id) as? MLNShapeSource {
                 sources[id] = old
             } else {
@@ -410,30 +340,6 @@ enum MapLayers {
             insert(casing)
             insert(line("\(tracks)-thick", source, thin: false))
             insert(line("\(tracks)-thin", source, thin: true))
-        }
-        if let source = sources[heat] {
-            // Тепловая карта моих городов — над сырыми треками, с такой же белой обводкой.
-            let casing = line("\(heat)-casing", source, thin: nil)
-            casing.lineColor = NSExpression(forConstantValue: UIColor.white)
-            casing.lineWidth = byZoom([5: 3, 10: 4.5, 14: 7, 17: 10])
-            insert(casing)
-            let layer = line(heat, source, thin: nil)
-            layer.lineColor = heatColors
-            layer.lineWidth = heatWidth
-            insert(layer)
-        }
-        // Улицы: чем ближе карта, тем линии толще.
-        if let source = sources[streetsAll] {
-            let layer = line(streetsAll, source, thin: nil)
-            layer.lineColor = NSExpression(forConstantValue: UIColor(white: 0.45, alpha: 0.55))
-            layer.lineWidth = byZoom([12: 0.6, 15: 1.2, 18: 3])
-            insert(layer)
-        }
-        if let source = sources[streetsCovered] {
-            let layer = line(streetsCovered, source, thin: nil)
-            layer.lineColor = NSExpression(forConstantValue: UIColor.systemGreen)
-            layer.lineWidth = byZoom([12: 1.5, 15: 3, 18: 6])
-            insert(layer)
         }
         if let source = sources[areaLine] {
             let layer = line(areaLine, source, thin: nil)
@@ -565,16 +471,14 @@ enum MapLayers {
     }
 
     /// Все поездки: в Activities — цветные (или серые, если выбрана одна),
-    /// в Places и Cities — серый фон под областями. hidden — спрятать (в Cities, когда видны улицы).
-    static func styleTracks(in style: MLNStyle, mode: MapMode, hasSelection: Bool, hidden: Bool) {
+    /// в Places — серый фон под областями.
+    static func styleTracks(in style: MLNStyle, mode: MapMode, hasSelection: Bool) {
         guard let thick = style.layer(withIdentifier: "\(tracks)-thick") as? MLNLineStyleLayer,
               let thin = style.layer(withIdentifier: "\(tracks)-thin") as? MLNLineStyleLayer else { return }
         let casing = style.layer(withIdentifier: "\(tracks)-casing")
-        thick.isVisible = !hidden
-        thin.isVisible = !hidden
         // Обводка — только когда все поездки цветные (в Activities, ничего не выбрано).
         let colorful = mode == .activities && !hasSelection
-        casing?.isVisible = !hidden && colorful
+        casing?.isVisible = colorful
         let color: NSExpression
         if mode != .activities {
             color = NSExpression(forConstantValue: UIColor.systemGray.withAlphaComponent(0.5))
@@ -585,14 +489,6 @@ enum MapLayers {
         }
         thick.lineColor = color
         thin.lineColor = color
-        // Тепловая карта — только в Activities. Выбрана поездка — серая, как остальные поездки.
-        if let heatLine = style.layer(withIdentifier: heat) as? MLNLineStyleLayer {
-            heatLine.isVisible = !hidden && mode == .activities
-            heatLine.lineColor = hasSelection
-                ? NSExpression(forConstantValue: UIColor.systemGray.withAlphaComponent(0.45))
-                : heatColors
-        }
-        style.layer(withIdentifier: "\(heat)-casing")?.isVisible = !hidden && colorful
         // Толщина растёт с приближением: издалека тонко, вблизи хорошо видно.
         if colorful {
             thick.lineWidth = byZoom([5: 1.5, 10: 2.5, 14: 4.5, 17: 7])
@@ -669,17 +565,6 @@ enum BaseMapFixes {
 enum MapShapes {
     static var empty: MLNShape { MLNShapeCollectionFeature(shapes: []) }
 
-    /// Простые линии без свойств: улицы города.
-    static func paths(_ lines: [[GeoPoint]]) -> MLNShape {
-        var features: [MLNShape] = []
-        features.reserveCapacity(lines.count)
-        for line in lines where line.count >= 2 {
-            let coordinates = line.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
-            features.append(MLNPolylineFeature(coordinates: coordinates, count: UInt(coordinates.count)))
-        }
-        return MLNShapeCollectionFeature(shapes: features)
-    }
-
     /// Куски поездок: у каждого цвет, «толщина» (обычный или тонкий) и номер поездки —
     /// по нему нажатие на карту узнаёт, что за поездка под пальцем.
     static func lines(_ tracks: [(track: String, pieces: [MapPiece])]) -> MLNShape {
@@ -696,24 +581,6 @@ enum MapShapes {
                 ]
                 features.append(feature)
             }
-        }
-        return MLNShapeCollectionFeature(shapes: features)
-    }
-
-    /// Тепловая карта: куски улиц с числом поездок. Частые — последними, чтобы лежали сверху.
-    static func heat(_ cities: [CityHeat]) -> MLNShape {
-        var items: [(line: [GeoPoint], count: Int)] = []
-        for city in cities {
-            for (line, count) in zip(city.lines, city.counts) where line.count >= 2 {
-                items.append((line: line, count: count))
-            }
-        }
-        items.sort { $0.count < $1.count }
-        let features: [MLNShape] = items.map { item -> MLNShape in
-            let coordinates = item.line.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
-            let feature = MLNPolylineFeature(coordinates: coordinates, count: UInt(coordinates.count))
-            feature.attributes = ["count": item.count]
-            return feature
         }
         return MLNShapeCollectionFeature(shapes: features)
     }

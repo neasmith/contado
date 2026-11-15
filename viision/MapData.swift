@@ -6,7 +6,7 @@
 //  Их раз в месяц сам собирает build_country.py из свежей выгрузки OpenStreetMap.
 //    it-index.json         — общий файл страны: все области и длина улиц в каждой
 //    it-comuni.vpkg        — упрощённые границы всех коммун (где ты был)
-//    province-<номер>.vpkg — файл провинции: точные границы её коммун и улицы
+//  Там же лежат файлы провинций (точные границы и улицы) — приложение их больше не качает.
 //  Всё скачанное лежит в Documents/Maps.
 //
 
@@ -35,8 +35,8 @@ nonisolated struct IndexArea: Codable, Sendable {
     let package: String?          // у провинций: имя файла с улицами
     let packageSize: Int?         // его размер, байты
 
-    /// Область в виде, привычном остальному приложению. У коммун и кварталов контуров
-    /// здесь нет — они берутся из файла коммун и файлов провинций.
+    /// Область в виде, привычном остальному приложению. У коммун контуров
+    /// здесь нет — они берутся из файла коммун.
     var region: Region {
         let rings = (outline ?? []).map { ring in
             ring.compactMap { pair in
@@ -108,8 +108,7 @@ nonisolated enum MapFiles {
         }
     }
 
-    /// Удаляет из Documents/Maps всё, кроме нужных файлов: старые файлы регионов,
-    /// файлы провинций городов, которые убрали из «Моих городов».
+    /// Удаляет из Documents/Maps всё, кроме нужных файлов: старые файлы регионов и провинций.
     static func removeAll(except keep: Set<String>) {
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
         for file in files where !keep.contains(file.lastPathComponent) {
@@ -162,18 +161,10 @@ nonisolated struct MapPackage: Sendable {
         self.entries = parsed
     }
 
-    /// Границы: в файле провинции — точные границы её коммун и кварталов,
-    /// в файле коммун — упрощённые границы всех коммун страны.
+    /// Границы: в файле коммун — упрощённые границы всех коммун страны.
     func areas() -> [Region]? {
         guard let entry = entries.first(where: { $0.kind == 0 }), let raw = unpack(entry) else { return nil }
         return AreasCodec.decode(raw)
-    }
-
-    /// Улицы одной коммуны.
-    func streets(comune id: Int64) -> [StreetWay]? {
-        guard let entry = entries.first(where: { $0.kind == 1 && $0.id == id }),
-              let raw = unpack(entry) else { return nil }
-        return StreetsCodec.decode(raw)
     }
 
     private func unpack(_ entry: Entry) -> Data? {
@@ -234,32 +225,16 @@ nonisolated enum AreasCodec {
 // MARK: - Сборка всех областей
 
 nonisolated enum MapLoader {
-    /// Точность контуров из файлов провинций в памяти (м): для карты и подсчёта поездок хватает,
-    /// а места занимают в разы меньше. Для процентов улиц берём точные контуры прямо из файла.
-    static let shapeTolerance = 10.0
-
     /// Упрощённые границы всех коммун из файла коммун.
     static func comuni(file name: String) -> [Region]? {
         MapPackage(url: MapFiles.url(name))?.areas()
     }
 
-    /// Границы коммун и кварталов скачанной провинции, упрощённые до 10 м.
-    static func simplifiedAreas(package name: String) -> [Region]? {
-        guard let package = MapPackage(url: MapFiles.url(name)), let areas = package.areas() else { return nil }
-        return areas.map { area in
-            Region(id: area.id, name: area.name, level: area.level, parentID: area.parentID,
-                   rings: area.rings.map { LineSimplifier.simplify($0, tolerance: shapeTolerance) })
-        }
-    }
-
     /// Все области страны с контурами: страна, регионы и провинции — из общего файла,
-    /// коммуны — из файла коммун (у скачанных провинций — точнее), кварталы — из файлов провинций.
-    static func regions(index: MapIndex, comuni: [Region], packageAreas: [Int64: [Region]]) -> [Region] {
+    /// коммуны — из файла коммун.
+    static func regions(index: MapIndex, comuni: [Region]) -> [Region] {
         var shapes: [Int64: [[GeoPoint]]] = [:]
         for area in comuni { shapes[area.id] = area.rings }
-        for areas in packageAreas.values {
-            for area in areas { shapes[area.id] = area.rings }
-        }
         return index.areas.map { item in
             var region = item.region
             if let rings = shapes[item.id] {
@@ -268,5 +243,27 @@ nonisolated enum MapLoader {
             }
             return region
         }
+    }
+}
+
+/// Читает числа из байтов подряд и сдвигается дальше. nil — данные кончились раньше времени.
+nonisolated struct ByteReader {
+    let bytes: UnsafeRawBufferPointer
+    var offset = 0
+
+    mutating func read<T: FixedWidthInteger>(_ type: T.Type) -> T? {
+        let size = MemoryLayout<T>.size
+        guard offset + size <= bytes.count else { return nil }
+        // Числа стоят вплотную, без выравнивания, поэтому loadUnaligned.
+        let value = bytes.loadUnaligned(fromByteOffset: offset, as: T.self)
+        offset += size
+        return T(littleEndian: value)
+    }
+
+    mutating func readString(length: Int) -> String? {
+        guard offset + length <= bytes.count else { return nil }
+        let text = String(decoding: bytes[offset..<(offset + length)], as: UTF8.self)
+        offset += length
+        return text
     }
 }
