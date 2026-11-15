@@ -3,6 +3,7 @@
 //  viision
 //
 //  Подробности одной поездки в панели: цифры, полоска пропорций и хронология кусков.
+//  У кусков «без GPS» — кнопки восстановления пути (GapRestore.swift).
 //
 
 import SwiftUI
@@ -11,11 +12,13 @@ struct TrackDetails: View {
     @Environment(TrackStore.self) private var store
     @State private var isRenaming = false
     @State private var draftName = ""
+    @State private var removingGap: Int?   // кусок, у которого спрашиваем «убрать восстановленный путь?»
 
     let track: Track
     let focusedSegment: Int?          // кусок, выбранный в хронологии
     let onBack: () -> Void            // «назад к списку»
     let onFocus: (Int) -> Void        // нажали на кусок номер N
+    let onRestoreGap: (Int) -> Void   // «Restore» / «Edit» у куска «без GPS» номер N
 
     private var analysis: TrackAnalysis { track.analysis }
 
@@ -83,6 +86,9 @@ struct TrackDetails: View {
                             }
                         }
                     }
+                    if track.restoredDistance > 0 {
+                        LabeledContent("Restored", value: Fmt.distance(track.restoredDistance))
+                    }
                     LabeledContent("Stops", value: stopsSummary)
                     ModeBar(analysis: analysis)
                         .padding(.vertical, 4)
@@ -90,12 +96,19 @@ struct TrackDetails: View {
 
                 Section("Timeline") {
                     ForEach(analysis.segments.indices, id: \.self) { index in
-                        Button {
-                            onFocus(index)
-                        } label: {
-                            SegmentRow(segment: analysis.segments[index], track: track)
+                        VStack(alignment: .leading, spacing: 8) {
+                            Button {
+                                onFocus(index)
+                            } label: {
+                                SegmentRow(segment: analysis.segments[index], track: track,
+                                           restored: track.restoration(of: index))
+                            }
+                            .buttonStyle(.plain)
+                            if analysis.segments[index].kind == .gap {
+                                gapActions(index)
+                                    .padding(.leading, 40)
+                            }
                         }
-                        .buttonStyle(.plain)
                         .listRowBackground(index == focusedSegment ? Color.orange.opacity(0.18) : Color.clear)
                     }
                 }
@@ -110,6 +123,37 @@ struct TrackDetails: View {
         } message: {
             Text("Leave empty to use the automatic name.")
         }
+        .confirmationDialog("Remove the restored route?",
+                            isPresented: Binding(get: { removingGap != nil }, set: { if !$0 { removingGap = nil } }),
+                            titleVisibility: .visible) {
+            Button("Remove", role: .destructive) {
+                if let index = removingGap { store.removeRestoration(of: index, in: track) }
+                removingGap = nil
+            }
+        } message: {
+            Text("The gap will show as a straight line again. Your GPX file isn't changed either way.")
+        }
+    }
+
+    /// Кнопки у куска «без GPS»: восстановить путь, а если уже восстановлен — поправить или убрать.
+    /// Свой стиль у кнопок — чтобы в строке списка каждая нажималась отдельно.
+    private func gapActions(_ index: Int) -> some View {
+        HStack(spacing: 8) {
+            if track.restoration(of: index) != nil {
+                Button("Edit route", systemImage: "point.topleft.down.to.point.bottomright.curvepath") {
+                    onRestoreGap(index)
+                }
+                Button("Remove", systemImage: "trash", role: .destructive) {
+                    removingGap = index
+                }
+            } else {
+                Button("Restore route", systemImage: "point.topleft.down.to.point.bottomright.curvepath") {
+                    onRestoreGap(index)
+                }
+            }
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
     }
 
     private var stopsSummary: String {
@@ -119,17 +163,19 @@ struct TrackDetails: View {
 }
 
 /// Одна строка хронологии: значок, вид, длительность и длина, время начала.
+/// Восстановленный пропуск — «Restored · by bike» и длина восстановленного пути.
 private struct SegmentRow: View {
     let segment: Segment
     let track: Track
+    let restored: RestoredGap?
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: segment.kind.symbol)
-                .foregroundStyle(segment.kind.color)
+            Image(systemName: restored == nil ? segment.kind.symbol : "point.topleft.down.to.point.bottomright.curvepath")
+                .foregroundStyle(restored == nil ? segment.kind.color : rideColor)
                 .frame(width: 28)
             VStack(alignment: .leading, spacing: 2) {
-                Text(segment.kind.title)
+                Text(title)
                 Text(details)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -147,7 +193,22 @@ private struct SegmentRow: View {
 
     private var details: String {
         let duration = Fmt.duration(end.timeIntervalSince(start))
+        if let restored { return "\(duration) · \(Fmt.distance(restored.length))" }
         return segment.kind == .stop ? duration : "\(duration) · \(Fmt.distance(segment.distance))"
+    }
+
+    private var title: String {
+        guard let restored else { return segment.kind.title }
+        switch restored.source {
+        case .bike: return "Restored · bike route"
+        case .walk: return "Restored · walking route"
+        case .straight: return "Restored · straight line"
+        }
+    }
+
+    /// Цвет поездки — им же восстановленный кусок нарисован на карте.
+    private var rideColor: Color {
+        (track.analysis.mode == .bike ? SegmentKind.bike : SegmentKind.walk).color
     }
 }
 

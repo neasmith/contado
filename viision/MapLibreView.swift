@@ -42,7 +42,7 @@ enum MapBase {
 
 /// Высота панели снизу: от неё зависит, сколько места оставить камере.
 enum MapPanel: Equatable {
-    case small, medium, large
+    case small, gapEdit, medium, large
 }
 
 /// Всё, что нарисовано на карте. Ключи — короткие признаки, по ним видно, что изменилось.
@@ -57,12 +57,14 @@ struct MapScene {
     var outlines: [Int64: AreaOutline]
     var style: AreaMapStyle
     var areasKey: String
+    var gap: GapEdit? = nil             // пропуск, который сейчас восстанавливают
 
     /// Нарисовано то же самое (тысячи точек не сравниваем — только ключи).
     func looksSame(as other: MapScene) -> Bool {
         tracksKey == other.tracksKey && selectedID == other.selectedID
             && focusedSegment == other.focusedSegment && mode == other.mode
             && focus?.id == other.focus?.id && areasKey == other.areasKey && style == other.style
+            && gap?.mapKey == other.gap?.mapKey
     }
 }
 
@@ -127,6 +129,7 @@ final class MapCoordinator: NSObject {
     private var drawnLook: String?
     private var drawnAreas: String?
     private var drawnAreaStyle: AreaMapStyle?
+    private var drawnGap: String?
     private var movedCameraID: UUID?
     private var hasMoved = false
 
@@ -150,6 +153,7 @@ final class MapCoordinator: NSObject {
         drawnLook = nil
         drawnAreas = nil
         drawnAreaStyle = nil
+        drawnGap = nil
         if let scene { draw(scene, in: style) }
         if let camera { move(to: camera) }
     }
@@ -165,9 +169,13 @@ final class MapCoordinator: NSObject {
 
         let selected = scene.tracks.first { $0.id == scene.selectedID }
         let selection = scene.selectedID ?? ""
-        if tracksChanged || drawnSelection != selection {
-            drawnSelection = selection
-            set(MapLayers.selected, MapShapes.lines(selected.map { [(track: $0.id, pieces: $0.mapPieces)] } ?? []), in: style)
+        // Кусок, который сейчас восстанавливают, у выбранной поездки не рисуем — вместо него путь-предложение.
+        let editing = scene.gap?.trackID == scene.selectedID ? scene.gap?.segment : nil
+        let selectionKey = "\(selection)-\(editing ?? -1)"
+        if tracksChanged || drawnSelection != selectionKey {
+            drawnSelection = selectionKey
+            let pieces = selected?.mapPieces.filter { $0.id != editing } ?? []
+            set(MapLayers.selected, MapShapes.lines(selected.map { [(track: $0.id, pieces: pieces)] } ?? []), in: style)
             set(MapLayers.stops, MapShapes.stops(selected?.stops ?? []), in: style)
         }
 
@@ -178,6 +186,13 @@ final class MapCoordinator: NSObject {
             let stops = selected?.stops.filter { $0.id == scene.focusedSegment } ?? []
             set(MapLayers.focused, MapShapes.lines([(track: selection, pieces: pieces)]), in: style)
             set(MapLayers.stopFocus, MapShapes.stops(stops), in: style)
+        }
+
+        let gap = scene.gap?.mapKey ?? ""
+        if drawnGap != gap {
+            drawnGap = gap
+            set(MapLayers.gapRoute, MapShapes.gapRoute(scene.gap), in: style)
+            set(MapLayers.gapPoints, MapShapes.gapPoints(scene.gap), in: style)
         }
 
         let look = "\(scene.mode)-\(scene.selectedID != nil)"
@@ -213,8 +228,10 @@ final class MapCoordinator: NSObject {
         let point = gesture.location(in: mapView)
         let coordinate = mapView.convert(point, toCoordinateFrom: mapView)
         let rect = CGRect(x: point.x - 22, y: point.y - 22, width: 44, height: 44)
-        let layers: Set<String> = ["\(MapLayers.tracks)-thick", "\(MapLayers.tracks)-thin",
-                                   "\(MapLayers.selected)-thick", "\(MapLayers.selected)-thin"]
+        var layers: Set<String> = []
+        for source in [MapLayers.tracks, MapLayers.selected] {
+            for stroke in ["thick", "thin", "restored"] { layers.insert("\(source)-\(stroke)") }
+        }
         var ids: [String] = []
         for feature in mapView.visibleFeatures(in: rect, styleLayerIdentifiers: layers) {
             if let id = feature.attribute(forKey: "track") as? String, !ids.contains(id) {
@@ -250,6 +267,7 @@ final class MapCoordinator: NSObject {
         var bottom: CGFloat
         switch panel {
         case .small: bottom = 110 + 24
+        case .gapEdit: bottom = 280 + 24
         case .medium, .large: bottom = height * 0.5 + 16
         }
         // На маленьком экране оставляем карте хотя бы 120 точек.
@@ -270,7 +288,9 @@ extension MapCoordinator: MLNMapViewDelegate {
 
 /// Наши источники данных и слои на карте. Снизу вверх:
 /// (вода и леса подложки) → тени рельефа → (реки, дома, дороги подложки) → заливка областей → все поездки →
-/// границы областей → контур выбранной области → выбранная поездка → кусок из хронологии → (подписи подложки) → подписи областей → остановки.
+/// границы областей → контур выбранной области → выбранная поездка → кусок из хронологии →
+/// путь-предложение для пропуска → (подписи подложки) → подписи областей → остановки → точки пропуска.
+/// Восстановленные пропуски — те же линии, но пунктиром (stroke = "restored").
 enum MapLayers {
     static let tracks = "v-tracks"
     static let selected = "v-selected"
@@ -282,6 +302,11 @@ enum MapLayers {
     static let areaFocus = "v-area-focus"
     static let areaLabels = "v-area-labels"
     static let relief = "v-relief"
+    static let gapRoute = "v-gap-route"
+    static let gapPoints = "v-gap-points"
+
+    /// Пунктир восстановленного: штрих и промежуток — в толщинах линии.
+    private static let restoredDash = NSExpression(forConstantValue: [2, 1.5])
 
     /// Высоты: открытый набор AWS Terrain Tiles (формат Terrarium), до 15-го приближения.
     private static let reliefTiles = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
@@ -298,7 +323,8 @@ enum MapLayers {
         addRelief(to: style)
 
         var sources: [String: MLNShapeSource] = [:]
-        for id in [tracks, selected, focused, stops, stopFocus, areaFill, areaLine, areaFocus, areaLabels] {
+        for id in [tracks, selected, focused, stops, stopFocus, areaFill, areaLine, areaFocus, areaLabels,
+                   gapRoute, gapPoints] {
             if let old = style.source(withIdentifier: id) as? MLNShapeSource {
                 sources[id] = old
             } else {
@@ -334,49 +360,73 @@ enum MapLayers {
         }
         if let source = sources[tracks] {
             // Белая обводка под поездками — чтобы они читались на подложке, как в Komoot.
-            let casing = line("\(tracks)-casing", source, thin: false)
+            let casing = line("\(tracks)-casing", source, strokes: ["thick", "restored"])
             casing.lineColor = NSExpression(forConstantValue: UIColor.white)
             casing.lineWidth = byZoom([5: 3, 10: 4.5, 14: 7, 17: 10])
             insert(casing)
-            insert(line("\(tracks)-thick", source, thin: false))
-            insert(line("\(tracks)-thin", source, thin: true))
+            insert(line("\(tracks)-thick", source, strokes: ["thick"]))
+            insert(line("\(tracks)-thin", source, strokes: ["thin"]))
+            let restored = line("\(tracks)-restored", source, strokes: ["restored"])
+            restored.lineDashPattern = restoredDash
+            insert(restored)
         }
         if let source = sources[areaLine] {
-            let layer = line(areaLine, source, thin: nil)
+            let layer = line(areaLine, source, strokes: nil)
             layer.lineWidth = NSExpression(forConstantValue: 1.5)
             insert(layer)
         }
         if let source = sources[areaFocus] {
-            let layer = line(areaFocus, source, thin: nil)
+            let layer = line(areaFocus, source, strokes: nil)
             layer.lineColor = NSExpression(forConstantValue: UIColor.systemRed)
             layer.lineWidth = NSExpression(forConstantValue: 3)
             insert(layer)
         }
         if let source = sources[selected] {
-            let casing = line("\(selected)-casing", source, thin: false)
+            let casing = line("\(selected)-casing", source, strokes: ["thick", "restored"])
             casing.lineColor = NSExpression(forConstantValue: UIColor.white)
             casing.lineWidth = byZoom([5: 5, 10: 6.5, 14: 9, 17: 13])
             insert(casing)
-            let thick = line("\(selected)-thick", source, thin: false)
+            let thick = line("\(selected)-thick", source, strokes: ["thick"])
             thick.lineWidth = byZoom([5: 3, 10: 4, 14: 6, 17: 9])
             insert(thick)
-            let thin = line("\(selected)-thin", source, thin: true)
+            let thin = line("\(selected)-thin", source, strokes: ["thin"])
             thin.lineWidth = byZoom([5: 1.5, 14: 2.5, 17: 3.5])
             insert(thin)
+            let restored = line("\(selected)-restored", source, strokes: ["restored"])
+            restored.lineWidth = byZoom([5: 3, 10: 4, 14: 6, 17: 9])
+            restored.lineDashPattern = restoredDash
+            insert(restored)
         }
         if let source = sources[focused] {
             // Белая подложка, чтобы выбранный кусок выделялся.
-            let under = line("\(focused)-under", source, thin: nil)
+            let under = line("\(focused)-under", source, strokes: nil)
             under.lineColor = NSExpression(forConstantValue: UIColor.white)
             under.lineWidth = byZoom([5: 7, 14: 11, 17: 15])
             under.lineCap = NSExpression(forConstantValue: "round")
             insert(under)
-            let thick = line("\(focused)-thick", source, thin: false)
+            let thick = line("\(focused)-thick", source, strokes: ["thick"])
             thick.lineWidth = byZoom([5: 4, 14: 7, 17: 10])
             insert(thick)
-            let thin = line("\(focused)-thin", source, thin: true)
+            let thin = line("\(focused)-thin", source, strokes: ["thin"])
             thin.lineWidth = byZoom([5: 1.5, 14: 2.8, 17: 4])
             insert(thin)
+            let restored = line("\(focused)-restored", source, strokes: ["restored"])
+            restored.lineWidth = byZoom([5: 4, 14: 7, 17: 10])
+            restored.lineDashPattern = restoredDash
+            insert(restored)
+        }
+        if let source = sources[gapRoute] {
+            // Путь-предложение: пунктир цвета поездки на белой подложке, поверх всего остального.
+            let casing = line("\(gapRoute)-casing", source, strokes: nil)
+            casing.lineColor = NSExpression(forConstantValue: UIColor.white)
+            casing.lineWidth = byZoom([5: 7, 14: 11, 17: 15])
+            casing.lineCap = NSExpression(forConstantValue: "round")
+            insert(casing)
+            let route = line(gapRoute, source, strokes: nil)
+            route.lineCap = NSExpression(forConstantValue: "butt")
+            route.lineWidth = byZoom([5: 4, 14: 6, 17: 9])
+            route.lineDashPattern = restoredDash
+            insert(route)
         }
 
         if let source = sources[areaLabels] {
@@ -401,6 +451,15 @@ enum MapLayers {
             let layer = MLNCircleStyleLayer(identifier: stopFocus, source: source)
             layer.circleRadius = NSExpression(forConstantValue: 9)
             layer.circleColor = NSExpression(forConstantValue: UIColor.systemOrange)
+            layer.circleStrokeColor = NSExpression(forConstantValue: UIColor.black.withAlphaComponent(0.7))
+            layer.circleStrokeWidth = NSExpression(forConstantValue: 2)
+            addOnTop(layer)
+        }
+        if let source = sources[gapPoints] {
+            // Концы пропуска — цветом поездки, твои точки — белые.
+            let layer = MLNCircleStyleLayer(identifier: gapPoints, source: source)
+            layer.circleRadius = NSExpression(forKeyPath: "radius")
+            layer.circleColor = colorFromData
             layer.circleStrokeColor = NSExpression(forConstantValue: UIColor.black.withAlphaComponent(0.7))
             layer.circleStrokeWidth = NSExpression(forConstantValue: 2)
             addOnTop(layer)
@@ -447,15 +506,19 @@ enum MapLayers {
         }
     }
 
-    /// Линия со скруглёнными углами. thin: true — только тонкие куски (метро, без GPS),
-    /// false — только обычные, nil — все.
-    private static func line(_ id: String, _ source: MLNSource, thin: Bool?) -> MLNLineStyleLayer {
+    /// Линия со скруглёнными углами. strokes — какие куски рисует слой: "thick" — обычные,
+    /// "thin" — тонкие (метро, без GPS), "restored" — восстановленные пропуски; nil — все.
+    /// У тонких и пунктирных концы плоские: круглые концы слили бы штрихи пунктира.
+    private static func line(_ id: String, _ source: MLNSource, strokes: [String]?) -> MLNLineStyleLayer {
         let layer = MLNLineStyleLayer(identifier: id, source: source)
         layer.lineJoin = NSExpression(forConstantValue: "round")
-        layer.lineCap = NSExpression(forConstantValue: thin == true ? "butt" : "round")
+        let roundCap = strokes?.contains("thick") ?? true
+        layer.lineCap = NSExpression(forConstantValue: roundCap ? "round" : "butt")
         layer.lineColor = colorFromData
-        if let thin {
-            layer.predicate = NSPredicate(format: "stroke == %@", thin ? "thin" : "thick")
+        if let strokes {
+            layer.predicate = strokes.count == 1
+                ? NSPredicate(format: "stroke == %@", strokes[0])
+                : NSPredicate(format: "stroke IN %@", strokes)
         }
         return layer
     }
@@ -475,6 +538,7 @@ enum MapLayers {
     static func styleTracks(in style: MLNStyle, mode: MapMode, hasSelection: Bool) {
         guard let thick = style.layer(withIdentifier: "\(tracks)-thick") as? MLNLineStyleLayer,
               let thin = style.layer(withIdentifier: "\(tracks)-thin") as? MLNLineStyleLayer else { return }
+        let restored = style.layer(withIdentifier: "\(tracks)-restored") as? MLNLineStyleLayer
         let casing = style.layer(withIdentifier: "\(tracks)-casing")
         // Обводка — только когда все поездки цветные (в Activities, ничего не выбрано).
         let colorful = mode == .activities && !hasSelection
@@ -489,6 +553,7 @@ enum MapLayers {
         }
         thick.lineColor = color
         thin.lineColor = color
+        restored?.lineColor = color
         // Толщина растёт с приближением: издалека тонко, вблизи хорошо видно.
         if colorful {
             thick.lineWidth = byZoom([5: 1.5, 10: 2.5, 14: 4.5, 17: 7])
@@ -497,6 +562,8 @@ enum MapLayers {
             thick.lineWidth = byZoom([5: 1, 14: 2.5, 17: 4])
             thin.lineWidth = byZoom([5: 1, 14: 1.5, 17: 2])
         }
+        // Восстановленные — той же толщины, что обычные, только пунктиром.
+        restored?.lineWidth = thick.lineWidth
     }
 }
 
@@ -574,13 +641,37 @@ enum MapShapes {
                 let coordinates = piece.coordinates
                 guard coordinates.count >= 2 else { continue }
                 let feature = MLNPolylineFeature(coordinates: coordinates, count: UInt(coordinates.count))
+                let stroke = piece.restored ? "restored" : (piece.kind.isThinOnMap ? "thin" : "thick")
                 feature.attributes = [
                     "color": piece.kind.color.mapString(),
-                    "stroke": piece.kind.isThinOnMap ? "thin" : "thick",
+                    "stroke": stroke,
                     "track": item.track,
                 ]
                 features.append(feature)
             }
+        }
+        return MLNShapeCollectionFeature(shapes: features)
+    }
+
+    /// Путь-предложение для пропуска, который сейчас восстанавливают.
+    static func gapRoute(_ gap: GapEdit?) -> MLNShape {
+        guard let gap, gap.route.count >= 2 else { return empty }
+        let coordinates = gap.route.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
+        let feature = MLNPolylineFeature(coordinates: coordinates, count: UInt(coordinates.count))
+        feature.attributes = ["color": gap.kind.color.mapString()]
+        return MLNShapeCollectionFeature(shapes: [feature])
+    }
+
+    /// Концы пропуска и твои промежуточные точки.
+    static func gapPoints(_ gap: GapEdit?) -> MLNShape {
+        guard let gap else { return empty }
+        let ends = [gap.start, gap.end].map { (point: $0, color: gap.kind.color.mapString(), radius: 6.0) }
+        let via = gap.via.map { (point: $0, color: Color.white.mapString(), radius: 7.0) }
+        let features: [MLNShape] = (ends + via).map { item -> MLNShape in
+            let feature = MLNPointFeature()
+            feature.coordinate = CLLocationCoordinate2D(latitude: item.point.latitude, longitude: item.point.longitude)
+            feature.attributes = ["color": item.color, "radius": item.radius]
+            return feature
         }
         return MLNShapeCollectionFeature(shapes: features)
     }

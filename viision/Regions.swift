@@ -154,26 +154,24 @@ nonisolated enum RegionVisits {
         return result
     }
 
-    /// Через какие области прошла каждая поездка: номер поездки → номера областей
+    /// Через какие области прошла каждая поездка: признак поездки (visitKey) → номера областей
     /// (у поездки без велосипеда и пешком — пустой список, но она всё равно в ответе).
+    /// Считаем куски на велосипеде и пешком и восстановленные пропуски.
     /// Областей тысячи, поэтому: 1) берём только те, чья рамка задевает рамку поездок;
     /// 2) раскладываем их по клеткам 0,1° × 0,1° — для точки трека проверяем только области своей клетки.
     static func perTrack(tracks: [Track], regions: [Region]) -> [String: [Int64]] {
         // Рамка всех точек, которые считаем.
         var minLat = 90.0, maxLat = -90.0, minLon = 180.0, maxLon = -180.0
         for track in tracks {
-            for segment in track.analysis.segments where segment.kind == .bike || segment.kind == .walk {
-                for k in segment.startIndex...segment.endIndex {
-                    let point = track.points[k]
-                    minLat = min(minLat, point.latitude)
-                    maxLat = max(maxLat, point.latitude)
-                    minLon = min(minLon, point.longitude)
-                    maxLon = max(maxLon, point.longitude)
-                }
+            for point in countedPoints(of: track) {
+                minLat = min(minLat, point.latitude)
+                maxLat = max(maxLat, point.latitude)
+                minLon = min(minLon, point.longitude)
+                maxLon = max(maxLon, point.longitude)
             }
         }
         var result: [String: [Int64]] = [:]
-        for track in tracks { result[track.id] = [] }
+        for track in tracks { result[track.visitKey] = [] }
         guard minLat <= maxLat else { return result }
 
         // Только области, которые могут задеть поездки.
@@ -207,19 +205,30 @@ nonisolated enum RegionVisits {
 
         for track in tracks {
             var visited = Set<Int>()   // индексы областей, где поездка уже была
-            for segment in track.analysis.segments where segment.kind == .bike || segment.kind == .walk {
-                for k in segment.startIndex...segment.endIndex {
-                    let point = track.points[k]
-                    let row = Int((point.latitude / cell).rounded(.down))
-                    let column = Int((point.longitude / cell).rounded(.down))
-                    for index in grid[key(row, column)] ?? [] where !visited.contains(index) {
-                        if shapes[index].contains(latitude: point.latitude, longitude: point.longitude) {
-                            visited.insert(index)
-                        }
+            for point in countedPoints(of: track) {
+                let row = Int((point.latitude / cell).rounded(.down))
+                let column = Int((point.longitude / cell).rounded(.down))
+                for index in grid[key(row, column)] ?? [] where !visited.contains(index) {
+                    if shapes[index].contains(latitude: point.latitude, longitude: point.longitude) {
+                        visited.insert(index)
                     }
                 }
             }
-            result[track.id] = visited.map { shaped[$0].id }.sorted()
+            result[track.visitKey] = visited.map { shaped[$0].id }.sorted()
+        }
+        return result
+    }
+
+    /// Точки поездки, которые считаем: на велосипеде, пешком и восстановленные пропуски.
+    private static func countedPoints(of track: Track) -> [GeoPoint] {
+        var result: [GeoPoint] = []
+        for segment in track.analysis.segments where segment.kind == .bike || segment.kind == .walk {
+            for k in segment.startIndex...segment.endIndex {
+                result.append(GeoPoint(latitude: track.points[k].latitude, longitude: track.points[k].longitude))
+            }
+        }
+        for gap in track.restored {
+            result += gap.points
         }
         return result
     }

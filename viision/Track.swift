@@ -36,7 +36,9 @@ nonisolated struct Track: Sendable, Identifiable {
     let points: [TrackPoint]    // не пустой: пустые файлы отсекает чтение
     let distance: Double        // метры: сумма расстояний между соседними точками
     let analysis: TrackAnalysis // на какие куски делится трек
-    let mapPieces: [MapPiece]   // куски движения и дыры, упрощённые для карты
+    let recordedPieces: [MapPiece]          // куски движения и дыры, упрощённые для карты, — как записаны
+    private(set) var mapPieces: [MapPiece]  // то же, но восстановленные пропуски — восстановленным путём
+    private(set) var restored: [RestoredGap] = []   // восстановленные пропуски этой поездки (GapRestore.swift)
     let stops: [StopPoint]      // остановки: рисуем точками, а не линиями
 
     init(fileURL: URL, name: String, activityType: String?, points: [TrackPoint]) {
@@ -73,8 +75,57 @@ nonisolated struct Track: Sendable, Identifiable {
                                        points: LineSimplifier.simplify(Array(slice), tolerance: 5)))
             }
         }
+        self.recordedPieces = pieces
         self.mapPieces = pieces
         self.stops = stops
+    }
+
+    /// Та же поездка, но с восстановленными пропусками. Восстановление, у которого больше нет
+    /// своего пропуска (например, поменялся анализ), просто не используется.
+    func applying(_ gaps: [RestoredGap]) -> Track {
+        var copy = self
+        var used: [RestoredGap] = []
+        copy.mapPieces = recordedPieces.map { piece in
+            guard piece.kind == .gap, let gap = gaps.first(where: { matches($0, segment: piece.id) }) else {
+                return piece
+            }
+            used.append(gap)
+            // Цвет — как у всей поездки; пунктиром его рисует карта.
+            let kind: SegmentKind = analysis.mode == .bike ? .bike : .walk
+            return MapPiece(id: piece.id, kind: kind, points: gap.trackPoints, restored: true)
+        }
+        copy.restored = used
+        return copy
+    }
+
+    /// Восстановленный путь для куска «без GPS» с этим номером, если он есть.
+    func restoration(of index: Int) -> RestoredGap? {
+        restored.first { matches($0, segment: index) }
+    }
+
+    /// Восстановление относится к куску, если совпадает время начала и конца пропуска.
+    private func matches(_ gap: RestoredGap, segment index: Int) -> Bool {
+        guard analysis.segments.indices.contains(index) else { return false }
+        let segment = analysis.segments[index]
+        guard segment.kind == .gap else { return false }
+        return abs(points[segment.startIndex].time.timeIntervalSince(gap.start)) < 1
+            && abs(points[segment.endIndex].time.timeIntervalSince(gap.end)) < 1
+    }
+
+    /// Пропуски поездки: куски «без GPS», номера кусков в analysis.segments.
+    var gapIndices: [Int] {
+        analysis.segments.indices.filter { analysis.segments[$0].kind == .gap }
+    }
+
+    /// Сколько метров восстановлено.
+    var restoredDistance: Double { restored.reduce(0) { $0 + $1.length } }
+
+    /// Признак поездки для подсчёта мест в Places: меняется, когда пропуск восстановили или убрали,
+    /// — тогда поездка пересчитывается.
+    var visitKey: String {
+        guard !restored.isEmpty else { return id }
+        let parts = restored.map { "\(Int($0.start.timeIntervalSince1970))-\($0.points.count)-\(Int($0.length))" }
+        return id + "#" + parts.joined(separator: ",")
     }
 
     var startDate: Date { points.first?.time ?? .distantPast }
@@ -88,11 +139,12 @@ nonisolated struct Track: Sendable, Identifiable {
     }
 }
 
-/// Кусок линии для карты: вид и упрощённые точки.
+/// Кусок линии для карты: вид и упрощённые точки. id — номер куска в analysis.segments.
 nonisolated struct MapPiece: Sendable, Identifiable {
     let id: Int
     let kind: SegmentKind
     let points: [TrackPoint]
+    var restored = false        // восстановленный пропуск: карта рисует его пунктиром
 }
 
 /// Остановка: где и сколько стоял.

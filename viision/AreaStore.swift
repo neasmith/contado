@@ -254,8 +254,9 @@ import Observation
 
     /// Запустить работу для этих поездок.
     /// Если для тех же поездок уже идёт или закончено — ничего не делает.
+    /// Поездку узнаём по visitKey: после восстановления пропуска он другой, и поездка пересчитается.
     func start(tracks: [Track]) {
-        let ids = tracks.map(\.id).sorted()
+        let ids = tracks.map(\.visitKey).sorted()
         if pipeline != nil, ids == pipelineIDs { return }
         pipeline?.cancel()
         self.tracks = tracks
@@ -379,7 +380,7 @@ import Observation
         let wanted = Set(ids)
         let saved = await Task.detached { VisitsFile.load(dataVersion: version) }.value
         var perRide = saved.filter { wanted.contains($0.key) }
-        let missing = tracks.filter { perRide[$0.id] == nil }
+        let missing = tracks.filter { perRide[$0.visitKey] == nil }
         if !missing.isEmpty {
             guard allowCounting, !comuniShapes.isEmpty else { return }
             status = .counting

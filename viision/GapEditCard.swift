@@ -1,0 +1,109 @@
+//
+//  GapEditCard.swift
+//  viision
+//
+//  Восстановление пропуска на экране: что сейчас правится (GapEdit) и карточка в панели снизу.
+//  Путь предлагает GapRouter, ты поправляешь его точками на карте и сохраняешь.
+//
+
+import SwiftUI
+
+/// Пропуск, который сейчас восстанавливают.
+struct GapEdit {
+    let trackID: String
+    let segment: Int                    // номер куска «без GPS» в analysis.segments
+    let start: GeoPoint                 // точка перед пропуском
+    let end: GeoPoint                   // точка после пропуска
+    let startTime: Date
+    let endTime: Date
+    let kind: SegmentKind               // .bike или .walk — цвет пути, как у всей поездки
+    var via: [GeoPoint] = []            // твои промежуточные точки, по порядку вдоль пути
+    var history: [[GeoPoint]] = []      // прежние наборы точек — для «Undo»
+    var route: [GeoPoint] = []          // предложенный путь
+    var source: RouteSource = .straight
+    var problem: String?                // почему путь — прямая, если сервер не ответил
+    var isRouting = false
+    var request = 0                     // номер последнего запроса: ответы на старые не берём
+
+    /// Короткий признак для карты: изменился — путь или точки надо перерисовать.
+    var mapKey: String {
+        "\(trackID)-\(segment)-\(request)-\(isRouting)-\(via.count)-\(route.count)"
+    }
+
+    /// Что сохранить.
+    var restored: RestoredGap {
+        RestoredGap(start: startTime, end: endTime, points: route, via: via, source: source)
+    }
+}
+
+/// Карточка в панели, пока восстанавливаешь пропуск.
+struct GapEditCard: View {
+    let edit: GapEdit
+    let onSave: () -> Void
+    let onCancel: () -> Void
+    let onUndo: () -> Void
+    let onClear: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Restore route").font(.title3.bold())
+                Spacer()
+                if edit.isRouting { ProgressView() }
+            }
+            Text(status)
+                .font(.subheadline)
+                .foregroundStyle(edit.problem == nil ? Color.secondary : Color.orange)
+            Text(hint)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                Button("Undo", systemImage: "arrow.uturn.backward", action: onUndo)
+                    .disabled(edit.history.isEmpty)
+                Button("Clear points", systemImage: "xmark", action: onClear)
+                    .disabled(edit.via.isEmpty)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            HStack {
+                Button("Cancel", role: .cancel, action: onCancel)
+                    .buttonStyle(.bordered)
+                Spacer()
+                Button("Save", action: onSave)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(edit.isRouting || edit.route.count < 2)
+            }
+            // Условие сервера маршрутов: показать авторов данных и ссылку «поправить карту».
+            HStack(spacing: 4) {
+                Text("Routes: OSRM by FOSSGIS · © OpenStreetMap contributors ·")
+                Link("Fix the map", destination: URL(string: "https://www.openstreetmap.org/fixthemap")!)
+            }
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 20)
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    private var status: String {
+        if edit.isRouting && edit.route.isEmpty { return "Finding a route…" }
+        if let problem = edit.problem { return problem }
+        let distance = Fmt.distance(GeoPoint.length(of: edit.route))
+        switch edit.source {
+        case .bike: return "By bike · \(distance)"
+        case .walk: return "On foot · \(distance) · no bike route here"
+        case .straight: return "Straight line · \(distance) · no route found"
+        }
+    }
+
+    private var hint: String {
+        switch edit.via.count {
+        case 0: return "Tap the map to add a point you passed through."
+        case 1: return "1 point added. Tap the map to add more."
+        default: return "\(edit.via.count) points added. Tap the map to add more."
+        }
+    }
+}

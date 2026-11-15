@@ -19,12 +19,14 @@ struct ActivitiesPanel: View {
     let onSelect: (Track) -> Void     // нажали на поездку в списке
     let onBack: () -> Void            // «назад» из подробностей
     let onFocus: (Int) -> Void        // нажали на кусок в хронологии
+    let onRestoreGap: (Int) -> Void   // «Restore» / «Edit» у куска «без GPS»
     let onCloseRidesHere: () -> Void  // «назад» из списка «Rides here»
 
     var body: some View {
         Group {
             if let track = store.tracks.first(where: { $0.id == selectedID }) {
-                TrackDetails(track: track, focusedSegment: focusedSegment, onBack: onBack, onFocus: onFocus)
+                TrackDetails(track: track, focusedSegment: focusedSegment, onBack: onBack, onFocus: onFocus,
+                             onRestoreGap: onRestoreGap)
             } else if let ids = ridesHere {
                 ridesHereList(ids)
             } else {

@@ -95,6 +95,10 @@ final class TrackStore {
     var names = NamesFile.load()        // названия поездок (TrackNames.swift)
     var isNaming = false                // идёт ли сейчас подбор названий
     var namingTried: Set<String> = []   // кого уже пробовали назвать в этот запуск
+    /// Восстановленные пропуски: номер поездки → куски (GapRestore.swift).
+    private(set) var restored = RestoredFile.load()
+    /// Растёт при каждом изменении восстановленного — по нему карта и Places понимают, что пора обновиться.
+    private(set) var restoredVersion = 0
 
     /// Подключённый Komoot (nil — не подключён).
     private(set) var komoot: KomootAccount? = KomootKeychain.load()
@@ -138,7 +142,8 @@ final class TrackStore {
             }
         }
 
-        tracks = loaded.sorted { $0.startDate > $1.startDate }      // новые сверху
+        // Новые сверху; восстановленные пропуски — сразу на месте.
+        tracks = loaded.sorted { $0.startDate > $1.startDate }.map { $0.applying(restored.rides[$0.id] ?? []) }
         problems = failed
         isBusy = false
         // Видно в консоли Xcode, когда приложение запущено из Xcode.
@@ -151,7 +156,8 @@ final class TrackStore {
         isBusy = true
         let known = Set(tracks.map(\.duplicateKey))
         let result = await Task.detached { TrackFiles.importFiles(urls, skipping: known) }.value
-        tracks = (tracks + result.tracks).sorted { $0.startDate > $1.startDate }
+        let added = result.tracks.map { $0.applying(restored.rides[$0.id] ?? []) }
+        tracks = (tracks + added).sorted { $0.startDate > $1.startDate }
         problems = result.problems
         isBusy = false
         await nameMissingTracks()
@@ -160,6 +166,39 @@ final class TrackStore {
     func delete(_ track: Track) {
         TrackFiles.delete(track)
         tracks.removeAll { $0.id == track.id }
+        if restored.rides.removeValue(forKey: track.id) != nil {
+            restored.save()
+            restoredVersion += 1
+        }
+    }
+
+    // MARK: - Восстановленные пропуски
+
+    /// Сохранить восстановленный путь для пропуска (заменяет прежний для того же пропуска).
+    func saveRestoration(_ gap: RestoredGap, for track: Track) {
+        var list = restored.rides[track.id] ?? []
+        list.removeAll { $0.start == gap.start && $0.end == gap.end }
+        list.append(gap)
+        restored.rides[track.id] = list
+        restored.save()
+        reapplyRestorations(to: track.id)
+    }
+
+    /// Убрать восстановленный путь пропуска номер index — поездка снова показывает пропуск прямой.
+    func removeRestoration(of index: Int, in track: Track) {
+        guard let gap = track.restoration(of: index) else { return }
+        var list = restored.rides[track.id] ?? []
+        list.removeAll { $0.start == gap.start && $0.end == gap.end }
+        restored.rides[track.id] = list.isEmpty ? nil : list
+        restored.save()
+        reapplyRestorations(to: track.id)
+    }
+
+    private func reapplyRestorations(to id: String) {
+        if let index = tracks.firstIndex(where: { $0.id == id }) {
+            tracks[index] = tracks[index].applying(restored.rides[id] ?? [])
+        }
+        restoredVersion += 1
     }
 
     // MARK: - Komoot

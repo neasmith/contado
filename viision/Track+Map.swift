@@ -83,8 +83,12 @@ extension StopPoint {
 }
 
 extension Track {
-    /// Рамка всей поездки.
-    var box: GeoBox { Self.box(around: points[...]) }
+    /// Рамка всей поездки, вместе с восстановленными пропусками (путь может уходить в сторону).
+    var box: GeoBox {
+        let recorded = Self.box(around: points[...])
+        guard let detours = GeoBox(around: restored.flatMap(\.points)) else { return recorded }
+        return recorded.union(detours.padded(fraction: 0.05, meters: 150))
+    }
 
     /// Рамка одного куска.
     func box(of segment: Segment) -> GeoBox {
