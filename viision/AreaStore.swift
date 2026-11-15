@@ -536,8 +536,18 @@ nonisolated struct CityStreets: Sendable {
                       let exact = full.first(where: { $0.id == outline.id }),
                       let ways = package.streets(comune: outline.id) else { return nil }
                 let districts = full.filter { districtIDs.contains($0.id) }
-                let samples = TrackSamples.make(from: tracks, inside: exact)
-                let computed = StreetCoverage.compute(comune: exact, districts: districts, ways: ways, samples: samples)
+                // Поездки, привязанные к улицам раньше, берём из файла; привязываем только новые.
+                let known = MatchFile.load(city: outline.id, dataVersion: version)
+                let rides = tracks.map { track -> StreetCoverage.RideInput in
+                    if let pieces = known[track.id] {
+                        return StreetCoverage.RideInput(id: track.id, chains: [], known: pieces)
+                    }
+                    return StreetCoverage.RideInput(id: track.id, chains: TrackSamples.chains(of: track, inside: exact),
+                                                    known: nil)
+                }
+                let computed = StreetCoverage.compute(comune: exact, districts: districts, ways: ways, rides: rides)
+                MatchFile(dataVersion: version, rule: CoveredFile.currentVersion, rides: computed.matched)
+                    .save(city: outline.id)
                 // Граница города — для обрезки сырых треков в Activities; 10 м на глаз не видно.
                 let border = exact.rings.map { LineSimplifier.simplify($0, tolerance: 10) }
                 CoveredFile(trackIDs: ids, dataVersion: version, lines: computed.covered,
