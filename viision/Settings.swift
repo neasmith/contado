@@ -75,17 +75,21 @@ struct AboutPage: View {
                     .font(.subheadline)
             }
 
-            // Честно: что и куда уходит с телефона. Всё остальное остаётся на нём.
+            // Честно и точно: что и куда уходит с телефона. Всё остальное остаётся на нём.
+            // Оформление этого блока — на этапе дизайна: он должен быть заметным, а не мелким шрифтом.
             Section {
-                privacyRow("Komoot", "Your login, once, to get an access key; then your recorded tours are downloaded.")
-                privacyRow("Map", "Map tiles from OpenFreeMap and elevation tiles from AWS, for the area you look at.")
-                privacyRow("Restoring gaps", "The two ends of a gap and the points you add go to the FOSSGIS route server, only when you tap Restore.")
-                privacyRow("Ride names", "A few points of each ride go to Apple to look up place names.")
-                privacyRow("Map of Italy", "Downloaded once from GitHub (viision-data).")
+                Text("Your rides, edits and restored routes are stored only on this iPhone. No accounts, no analytics.")
+                    .font(.subheadline.weight(.semibold))
+                privacyRow("Komoot",
+                           "Your email and password go to Komoot once, to get an access key. After that the access key goes to Komoot every time rides sync — when you open the app or pull the list down — and your recorded tours come back.")
+                privacyRow("Map",
+                           "To draw the map, the app downloads map pieces from OpenFreeMap and elevation pieces from AWS for the area on screen. These servers can see which area you are looking at.")
+                privacyRow("Restoring gaps",
+                           "Only when you tap Restore: the two ends of the gap and the points you add go to the FOSSGIS route server in Germany.")
+                privacyRow("Ride names",
+                           "Once for each new ride: its start, finish and up to three points along the way go to Apple to find town names.")
             } header: {
                 Text("What leaves your phone")
-            } footer: {
-                Text("Your rides, edits and restored routes are stored only on this iPhone. No accounts, no analytics.")
             }
 
             Section("Data and software") {
