@@ -33,7 +33,9 @@ nonisolated struct Track: Sendable, Identifiable {
     let fileURL: URL            // где лежит наша копия файла
     let name: String            // <name> из файла, например "Southeast of Bologna"
     let activityType: String?   // <type>: racebike, hike…
-    let points: [TrackPoint]    // не пустой: пустые файлы отсекает чтение
+    let points: [TrackPoint]    // не пустой: пустые файлы отсекает чтение; с правками — без вырезанного
+    let originalPoints: [TrackPoint]    // все точки файла: из них поездка собирается заново после правок
+    let edits: RideEdits                // правки поездки (RideEdits.swift); пустые — поездка как записана
     let distance: Double        // метры: сумма расстояний между соседними точками
     let analysis: TrackAnalysis // на какие куски делится трек
     let recordedPieces: [MapPiece]          // куски движения и дыры, упрощённые для карты, — как записаны
@@ -41,11 +43,17 @@ nonisolated struct Track: Sendable, Identifiable {
     private(set) var restored: [RestoredGap] = []   // восстановленные пропуски этой поездки (GapRestore.swift)
     let stops: [StopPoint]      // остановки: рисуем точками, а не линиями
 
-    init(fileURL: URL, name: String, activityType: String?, points: [TrackPoint]) {
+    init(fileURL: URL, name: String, activityType: String?, points original: [TrackPoint],
+         edits: RideEdits = RideEdits()) {
         self.id = fileURL.lastPathComponent
         self.fileURL = fileURL
         self.name = name
         self.activityType = activityType
+        self.originalPoints = original
+        self.edits = edits
+        // Правки не дают выкинуть всё: если осталось меньше двух точек — поездка как записана.
+        let kept = edits.keep(original)
+        let points = kept.count >= 2 ? kept : original
         self.points = points
 
         var total = 0.0
@@ -55,7 +63,8 @@ nonisolated struct Track: Sendable, Identifiable {
         self.distance = total
 
         // Делим на куски один раз, при загрузке (это и так происходит в фоне).
-        let analysis = TrackAnalyzer.analyze(points: points, activityType: activityType)
+        let analysis = TrackAnalyzer.analyze(points: points, activityType: activityType,
+                                             edits: edits.analysisEdits(for: points))
         self.analysis = analysis
 
         var pieces: [MapPiece] = []
@@ -78,6 +87,14 @@ nonisolated struct Track: Sendable, Identifiable {
         self.recordedPieces = pieces
         self.mapPieces = pieces
         self.stops = stops
+    }
+
+    /// Та же поездка с другими правками: собирается заново из всех точек файла.
+    /// Восстановленные пропуски после этого надо наложить снова (applying).
+    func edited(_ new: RideEdits?) -> Track {
+        let edits = new ?? RideEdits()
+        guard edits != self.edits else { return self }
+        return Track(fileURL: fileURL, name: name, activityType: activityType, points: originalPoints, edits: edits)
     }
 
     /// Та же поездка, но с восстановленными пропусками. Восстановление, у которого больше нет
@@ -138,19 +155,19 @@ nonisolated struct Track: Sendable, Identifiable {
     /// Признак поездки для подсчёта мест в Places: меняется, когда пропуск восстановили или убрали,
     /// — тогда поездка пересчитывается.
     var visitKey: String {
-        guard !restored.isEmpty else { return id }
+        guard !restored.isEmpty else { return id + edits.key }
         let parts = restored.map { "\(Int($0.start.timeIntervalSince1970))-\($0.points.count)-\(Int($0.length))" }
-        return id + "#" + parts.joined(separator: ",")
+        return id + edits.key + "#" + parts.joined(separator: ",")
     }
 
     var startDate: Date { points.first?.time ?? .distantPast }
     var endDate: Date { points.last?.time ?? .distantPast }
     var duration: TimeInterval { endDate.timeIntervalSince(startDate) }
 
-    /// Признак копии: та же секунда старта и то же число точек.
+    /// Признак копии: та же секунда старта и то же число точек (как в файле, без правок).
     /// Тот же маршрут в другой день сюда не попадёт: у него другое время старта.
     var duplicateKey: String {
-        "\(Int(startDate.timeIntervalSince1970))-\(points.count)"
+        "\(Int((originalPoints.first?.time ?? .distantPast).timeIntervalSince1970))-\(originalPoints.count)"
     }
 }
 

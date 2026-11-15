@@ -22,13 +22,15 @@ struct ActivitiesPanel: View {
     let onFocus: (Int) -> Void        // нажали на кусок в хронологии
     let onRestoreGap: (Int) -> Void   // «Restore» / «Edit» у куска «без GPS»
     let onRestoreAllGaps: () -> Void  // «Restore N GPS gaps»: все пропуски поездки подряд
+    let onEditPart: (Int?) -> Void    // править часть поездки (кусок номер N или часть в середине)
     let onCloseRidesHere: () -> Void  // «назад» из списка «Rides here»
 
     var body: some View {
         Group {
             if let track = store.tracks.first(where: { $0.id == selectedID }) {
                 TrackDetails(track: track, focusedSegment: focusedSegment, onBack: onBack, onFocus: onFocus,
-                             onRestoreGap: onRestoreGap, onRestoreAllGaps: onRestoreAllGaps)
+                             onRestoreGap: onRestoreGap, onRestoreAllGaps: onRestoreAllGaps,
+                             onEditPart: onEditPart)
             } else if let ids = ridesHere {
                 ridesHereList(ids)
             } else {

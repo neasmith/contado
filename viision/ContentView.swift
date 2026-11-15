@@ -19,7 +19,8 @@ struct ContentView: View {
     @State private var panelHeight: PresentationDetent = .medium
     @State private var gapEdit: GapEdit?                         // пропуск, который сейчас восстанавливают
     @State private var gapRouting: Task<Void, Never>?            // текущий запрос пути для пропуска
-    @State private var panelBeforeGap: PresentationDetent = .medium
+    @State private var panelBeforeGap: PresentationDetent = .medium      // высота панели до правки на карте
+    @State private var partEdit: PartEdit?                       // часть поездки, которую сейчас правят
     @State private var gapQueue: [Int] = []                      // «все пропуски подряд»: какие ещё впереди
     @State private var gapQueueTotal = 0                         // сколько всего в этом проходе (0 — не идём подряд)
     @State private var gapsOnly = false                          // в списке — только поездки с пропусками
@@ -35,6 +36,7 @@ struct ContentView: View {
             // Сменили режим: снимаем выбор поездки и ставим камеру под новый режим.
             .onChange(of: mode) {
                 if gapEdit != nil { finishGapEdit() }
+                if partEdit != nil { finishPartEdit() }
                 selectedID = nil
                 focusedSegment = nil
                 ridesHere = nil
@@ -60,8 +62,10 @@ struct ContentView: View {
                     areas.start(tracks: store.tracks)
                 }
             }
-            // Восстановили или убрали пропуск — Places пересчитывает эту поездку.
+            // Восстановили пропуск или поправили поездку — Places пересчитывает её.
+            // Куски могли поменяться — выбор куска снимаем.
             .onChange(of: store.restoredVersion) {
+                focusedSegment = nil
                 if !store.isBusy { areas.start(tracks: store.tracks) }
             }
             // Поездку удалили: снимаем выбор, если удалили выбранную, и показываем всё.
@@ -93,17 +97,22 @@ struct ContentView: View {
                                         outlines: areas.outlines,
                                         style: areaStyle(children),
                                         areasKey: areasKey(children),
-                                        gap: gapEdit),
+                                        gap: gapEdit,
+                                        part: partEdit),
                         camera: camera,
                         panel: mapPanel,
                         onTap: handleTap,
-                        onGapGesture: handleGapGesture)
+                        onGapGesture: handleGapGesture,
+                        onPartGesture: handlePartGesture)
             .equatable()
     }
 
-    /// Пока восстанавливаешь пропуск — одна низкая высота: карта нужна, чтобы ставить точки.
+    /// Правка на карте: восстанавливаешь пропуск или правишь часть поездки.
+    private var isEditingOnMap: Bool { gapEdit != nil || partEdit != nil }
+
+    /// Пока правишь на карте — одна низкая высота: карта нужна, чтобы ставить и тащить точки.
     private var panelDetents: Set<PresentationDetent> {
-        gapEdit == nil ? [panelSmall, .medium, .large] : [panelGap]
+        isEditingOnMap ? [panelGap] : [panelSmall, .medium, .large]
     }
 
     private var mapPanel: MapPanel {
@@ -131,10 +140,13 @@ struct ContentView: View {
                     GapEditCard(edit: gapEdit, progress: gapProgress, onSave: saveGap,
                                 onSkip: skipGap,
                                 onCancel: finishGapEdit, onUndo: undoGapPoint)
+                } else if let partEdit, let track = store.tracks.first(where: { $0.id == partEdit.trackID }) {
+                    PartEditCard(track: track, part: partEdit, onAction: applyPart, onCancel: finishPartEdit)
                 } else {
                     ActivitiesPanel(selectedID: selectedID, focusedSegment: focusedSegment, ridesHere: ridesHere,
                                     gapsOnly: $gapsOnly, onSelect: select, onBack: deselect, onFocus: focus,
                                     onRestoreGap: restoreOneGap, onRestoreAllGaps: restoreAllGaps,
+                                    onEditPart: startPartEdit,
                                     onCloseRidesHere: { ridesHere = nil })
                 }
             case .places:
@@ -145,8 +157,8 @@ struct ContentView: View {
         .environment(areas)
         // Карта под панелью нажимается, пока панель не выше половины экрана (а при правке пропуска — всегда).
         .presentationDetents(panelDetents, selection: $panelHeight)
-        .presentationBackgroundInteraction(gapEdit == nil ? .enabled(upThrough: .medium) : .enabled)
-        .presentationDragIndicator(gapEdit == nil ? .visible : .hidden)
+        .presentationBackgroundInteraction(isEditingOnMap ? .enabled : .enabled(upThrough: .medium))
+        .presentationDragIndicator(isEditingOnMap ? .hidden : .visible)
         .interactiveDismissDisabled()
     }
 
@@ -224,6 +236,23 @@ struct ContentView: View {
             // Восстанавливаешь пропуск — нажатие ставит точку, через которую ты проехал.
             if gapEdit != nil {
                 addGapPoint(GeoPoint(latitude: latitude, longitude: longitude))
+                return
+            }
+            // Правишь часть поездки — нажатие на поездку выбирает кусок под пальцем, остальное не трогаем.
+            if let part = partEdit {
+                if let track = store.tracks.first(where: { $0.id == part.trackID }), tap.trackIDs.contains(track.id),
+                   let index = segment(of: track, at: tap.coordinate) {
+                    let segment = track.analysis.segments[index]
+                    partEdit = PartEdit(trackID: track.id, from: segment.startIndex, to: segment.endIndex)
+                }
+                return
+            }
+            // Нажали на открытую поездку — выделяем кусок под пальцем, хронология прокручивается к нему,
+            // а там — «Edit this part».
+            if let track = selectedTrack, tap.trackIDs.contains(track.id),
+               let index = segment(of: track, at: tap.coordinate) {
+                focusedSegment = index
+                if panelHeight == panelSmall { panelHeight = .medium }
                 return
             }
             let found = store.tracks.filter { tap.trackIDs.contains($0.id) }
@@ -425,6 +454,122 @@ struct ContentView: View {
         camera = .box(box.padded(fraction: 0.1, meters: 150))
     }
 
+    // MARK: - Правка части поездки
+
+    /// «Edit this part» у куска или «Edit part of the ride» в меню (nil — часть в середине поездки).
+    private func startPartEdit(_ segment: Int?) {
+        guard let track = selectedTrack, track.points.count >= 2 else { return }
+        let count = track.points.count
+        var from: Int
+        var to: Int
+        if let segment, track.analysis.segments.indices.contains(segment) {
+            from = track.analysis.segments[segment].startIndex
+            to = track.analysis.segments[segment].endIndex
+        } else {
+            let middle = count / 2, span = max(1, count / 20)
+            from = max(0, middle - span)
+            to = min(count - 1, middle + span)
+        }
+        if to <= from {
+            to = min(count - 1, from + 1)
+            from = max(0, to - 1)
+        }
+        if panelHeight != panelGap { panelBeforeGap = panelHeight }
+        focusedSegment = nil
+        partEdit = PartEdit(trackID: track.id, from: from, to: to)
+        panelHeight = panelGap
+        if let box = GeoBox(around: track.points[from...to]) {
+            camera = .box(box.padded(fraction: 0.15, meters: 150))
+        }
+    }
+
+    /// Перетащили оранжевую ручку: начало всегда раньше конца.
+    private func handlePartGesture(_ gesture: PartGesture) {
+        guard var part = partEdit else { return }
+        switch gesture {
+        case .from(let index): part.from = max(0, min(index, part.to - 1))
+        case .to(let index): part.to = max(index, part.from + 1)
+        }
+        partEdit = part
+    }
+
+    /// Применить правку к выбранной части. Поездка собирается заново; после «Bad GPS» —
+    /// сразу восстановление пути через получившийся пропуск.
+    private func applyPart(_ action: PartAction) {
+        guard let part = partEdit, let track = store.tracks.first(where: { $0.id == part.trackID }),
+              track.points.indices.contains(part.from), track.points.indices.contains(part.to) else { return }
+        let from = track.points[part.from].time
+        let to = track.points[part.to].time
+        let atStart = part.from == 0
+        let atEnd = part.to == track.points.count - 1
+        var edits = track.edits
+        switch action {
+        case .kind(let kind):
+            edits.kinds.append(KindChange(from: from, to: to, kind: kind))
+        case .badGPS:
+            guard !atStart, !atEnd else { return }
+            edits.bad.append(TimeSpan(from: from, to: to))
+        case .trim:
+            guard atStart != atEnd else { return }
+            if atStart { edits.start = to } else { edits.end = from }
+        }
+        finishPartEdit()
+        Task {
+            await store.setEdits(edits, for: track.id)
+            guard case .badGPS = action, let updated = selectedTrack else { return }
+            let gap = updated.gapIndices.first { index in
+                let segment = updated.analysis.segments[index]
+                return abs(updated.points[segment.startIndex].time.timeIntervalSince(from)) < 1
+            }
+            if let gap { restoreOneGap(gap) }
+        }
+    }
+
+    private func finishPartEdit() {
+        partEdit = nil
+        panelHeight = panelBeforeGap
+    }
+
+    /// Кусок поездки под точкой карты: ближайший шаг трека (отрезок между соседними точками),
+    /// а для восстановленного пропуска — его путь.
+    private func segment(of track: Track, at coordinate: CLLocationCoordinate2D) -> Int? {
+        let points = track.points
+        guard points.count >= 2 else { return nil }
+        // Плоские координаты: долгота сжата по широте, на масштабе нажатия Земля почти плоская.
+        let scale = cos(coordinate.latitude * .pi / 180)
+        func flat(_ latitude: Double, _ longitude: Double) -> (x: Double, y: Double) {
+            ((longitude - coordinate.longitude) * scale, latitude - coordinate.latitude)
+        }
+        var bestStep = 0
+        var bestDistance = Double.infinity
+        for k in 0..<(points.count - 1) {
+            let a = flat(points[k].latitude, points[k].longitude)
+            let b = flat(points[k + 1].latitude, points[k + 1].longitude)
+            let dx = b.x - a.x, dy = b.y - a.y
+            let length2 = dx * dx + dy * dy
+            let t = length2 > 0 ? max(0, min(1, -(a.x * dx + a.y * dy) / length2)) : 0
+            let x = a.x + t * dx, y = a.y + t * dy
+            let distance = x * x + y * y
+            if distance < bestDistance {
+                bestDistance = distance
+                bestStep = k
+            }
+        }
+        var best = track.analysis.segments.firstIndex { $0.startIndex <= bestStep && bestStep < $0.endIndex }
+        for index in track.gapIndices {
+            guard let restored = track.restoration(of: index) else { continue }
+            for point in restored.points {
+                let p = flat(point.latitude, point.longitude)
+                let distance = p.x * p.x + p.y * p.y
+                if distance < bestDistance {
+                    bestDistance = distance
+                    best = index
+                }
+            }
+        }
+        return best
+    }
+
     /// Подлёт к рамке области. Место под панель карта оставит сама.
     private func show(_ box: GeoBox?) {
         guard let box else { return }
@@ -440,6 +585,7 @@ private struct MapLayer: View, Equatable {
     let panel: MapPanel
     let onTap: (MapTap) -> Void
     let onGapGesture: (GapGesture) -> Void
+    let onPartGesture: (PartGesture) -> Void
 
     /// Сравниваем только короткие признаки, а не тысячи точек.
     static func == (a: MapLayer, b: MapLayer) -> Bool {
@@ -447,7 +593,8 @@ private struct MapLayer: View, Equatable {
     }
 
     var body: some View {
-        MapLibreView(scene: scene, camera: camera, panel: panel, onTap: onTap, onGapGesture: onGapGesture)
+        MapLibreView(scene: scene, camera: camera, panel: panel, onTap: onTap,
+                     onGapGesture: onGapGesture, onPartGesture: onPartGesture)
             .ignoresSafeArea()
     }
 }

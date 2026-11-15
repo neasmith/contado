@@ -75,7 +75,7 @@ nonisolated enum TrackCache {
 
     private static func save(_ track: Track, stamp: Stamp) {
         var bytes: [UInt8] = []
-        bytes.reserveCapacity(64 + track.points.count * 28)
+        bytes.reserveCapacity(64 + track.originalPoints.count * 28)
         func put<T: FixedWidthInteger>(_ value: T) {
             withUnsafeBytes(of: value.littleEndian) { bytes.append(contentsOf: $0) }
         }
@@ -95,8 +95,9 @@ nonisolated enum TrackCache {
         put(stamp.modified.bitPattern)
         putText(track.name)
         putText(track.activityType)
-        put(UInt32(track.points.count))
-        for point in track.points {
+        // Всегда точки файла целиком: правки накладываются после чтения.
+        put(UInt32(track.originalPoints.count))
+        for point in track.originalPoints {
             put(point.latitude.bitPattern)
             put(point.longitude.bitPattern)
             put(Float(point.elevation ?? .nan).bitPattern)

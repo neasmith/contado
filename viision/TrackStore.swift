@@ -97,7 +97,10 @@ final class TrackStore {
     var namingTried: Set<String> = []   // кого уже пробовали назвать в этот запуск
     /// Восстановленные пропуски: номер поездки → куски (GapRestore.swift).
     private(set) var restored = RestoredFile.load()
-    /// Растёт при каждом изменении восстановленного — по нему карта и Places понимают, что пора обновиться.
+    /// Правки поездок: номер поездки → правки (RideEdits.swift).
+    private(set) var edits = EditsFile.load()
+    /// Растёт при каждом изменении восстановленного или правок — по нему карта и Places понимают,
+    /// что пора обновиться.
     private(set) var restoredVersion = 0
 
     /// Подключённый Komoot (nil — не подключён).
@@ -125,11 +128,14 @@ final class TrackStore {
 
         var loaded: [Track] = []
         var failed: [String] = []
+        let rideEdits = edits.rides
         await withTaskGroup(of: (String, Result<Track, any Error>).self) { group in
             // Каждый файл — отдельная задача. Задачи выполняются одновременно на разных ядрах.
+            // Правки накладываются там же, в фоне.
             for file in TrackFiles.gpxFiles() {
                 group.addTask {
-                    (file.lastPathComponent, Result { try TrackCache.read(file) })
+                    let name = file.lastPathComponent
+                    return (name, Result { try TrackCache.read(file).edited(rideEdits[name]) })
                 }
             }
             for await (fileName, result) in group {
@@ -170,6 +176,23 @@ final class TrackStore {
             restored.save()
             restoredVersion += 1
         }
+        if edits.rides.removeValue(forKey: track.id) != nil {
+            edits.save()
+        }
+    }
+
+    // MARK: - Правки поездки
+
+    /// Новые правки поездки (пустые — поездка снова как записана). Поездка собирается заново в фоне,
+    /// восстановленные пропуски накладываются снова (те, чьи пропуски остались).
+    func setEdits(_ new: RideEdits, for id: String) async {
+        edits.rides[id] = new.isEmpty ? nil : new
+        edits.save()
+        guard let track = tracks.first(where: { $0.id == id }) else { return }
+        let rebuilt = await Task.detached { track.edited(new) }.value
+        guard let index = tracks.firstIndex(where: { $0.id == id }) else { return }
+        tracks[index] = rebuilt.applying(restored.rides[id] ?? [])
+        restoredVersion += 1
     }
 
     // MARK: - Восстановленные пропуски

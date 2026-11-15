@@ -3,7 +3,8 @@
 //  viision
 //
 //  Подробности одной поездки в панели: цифры, полоска пропорций и хронология кусков.
-//  У кусков «без GPS» — кнопки восстановления пути (GapRestore.swift).
+//  У кусков «без GPS» — кнопки восстановления пути (GapRestore.swift), у выбранного куска — правка
+//  (RideEditCard.swift).
 //
 
 import SwiftUI
@@ -13,6 +14,7 @@ struct TrackDetails: View {
     @State private var isRenaming = false
     @State private var draftName = ""
     @State private var removingGap: Int?   // кусок, у которого спрашиваем «убрать восстановленный путь?»
+    @State private var isUndoingEdits = false   // спрашиваем «отменить все правки?»
 
     let track: Track
     let focusedSegment: Int?          // кусок, выбранный в хронологии
@@ -20,114 +22,42 @@ struct TrackDetails: View {
     let onFocus: (Int) -> Void        // нажали на кусок номер N
     let onRestoreGap: (Int) -> Void   // «Restore» / «Edit» у куска «без GPS» номер N
     let onRestoreAllGaps: () -> Void  // все невосстановленные пропуски подряд
+    let onEditPart: (Int?) -> Void    // править часть поездки: кусок номер N (nil — часть в середине)
 
     private var analysis: TrackAnalysis { track.analysis }
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Button(action: onBack) {
-                    Image(systemName: "chevron.left")
-                        .font(.title3.weight(.semibold))
-                        .frame(width: 32, height: 32)
-                }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.circle)
+            header
+                .padding(.horizontal, 20)
+                .padding(.top, 20)
+                .padding(.bottom, 8)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(store.name(of: track))
-                        .font(.title3.bold())
-                        .lineLimit(2)
-                    Text(track.startDate.formatted(date: .abbreviated, time: .shortened))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-
-                Button {
-                    draftName = store.names.custom[track.id] ?? ""
-                    isRenaming = true
-                } label: {
-                    Image(systemName: "pencil")
-                        .font(.title3.weight(.semibold))
-                        .frame(width: 32, height: 32)
-                }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.circle)
-
-                // Отдаём оригинальный GPX: AirDrop, «Файлы», Komoot…
-                ShareLink(item: track.fileURL) {
-                    Image(systemName: "square.and.arrow.up")
-                        .font(.title3.weight(.semibold))
-                        .frame(width: 32, height: 32)
-                }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.circle)
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, 20)
-            .padding(.bottom, 8)
-
-            List {
-                // Пропуски легко пропустить в длинной хронологии — одна кнопка проводит по всем подряд.
-                if gapsLeft > 0 {
-                    Button {
-                        onRestoreAllGaps()
-                    } label: {
-                        Label(gapsLeft == 1 ? "Restore 1 GPS gap" : "Restore \(gapsLeft) GPS gaps",
-                              systemImage: "point.topleft.down.to.point.bottomright.curvepath")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .listRowSeparator(.hidden)
-                }
-                Section {
-                    LabeledContent("Distance", value: Fmt.distance(track.distance))
-                    LabeledContent("Moving time", value: Fmt.duration(analysis.movingTime))
-                    LabeledContent("Total time", value: Fmt.duration(track.duration))
-                    ForEach(SegmentKind.travelKinds, id: \.self) { kind in
-                        let meters = analysis.distance(of: kind)
-                        if meters > 0 {
-                            LabeledContent {
-                                Text(Fmt.distance(meters))
-                            } label: {
-                                Label {
-                                    Text(kind.title)
-                                } icon: {
-                                    Image(systemName: kind.symbol).foregroundStyle(kind.color)
-                                }
-                            }
+            // Выбрали кусок на карте — список сам прокручивается к нему.
+            ScrollViewReader { proxy in
+                List {
+                    // Пропуски легко пропустить в длинной хронологии — одна кнопка проводит по всем подряд.
+                    if gapsLeft > 0 {
+                        Button {
+                            onRestoreAllGaps()
+                        } label: {
+                            Label(gapsLeft == 1 ? "Restore 1 GPS gap" : "Restore \(gapsLeft) GPS gaps",
+                                  systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                                .frame(maxWidth: .infinity)
                         }
+                        .buttonStyle(.borderedProminent)
+                        .listRowSeparator(.hidden)
                     }
-                    if track.restoredDistance > 0 {
-                        LabeledContent("Restored", value: Fmt.distance(track.restoredDistance))
-                    }
-                    LabeledContent("Stops", value: stopsSummary)
-                    ModeBar(analysis: analysis)
-                        .padding(.vertical, 4)
+                    numbers
+                    timeline
                 }
-
-                Section("Timeline") {
-                    ForEach(analysis.segments.indices, id: \.self) { index in
-                        VStack(alignment: .leading, spacing: 8) {
-                            Button {
-                                onFocus(index)
-                            } label: {
-                                SegmentRow(segment: analysis.segments[index], track: track,
-                                           restored: track.restoration(of: index))
-                            }
-                            .buttonStyle(.plain)
-                            if analysis.segments[index].kind == .gap {
-                                gapActions(index)
-                                    .padding(.leading, 40)
-                            }
-                        }
-                        .listRowBackground(index == focusedSegment ? Color.orange.opacity(0.18) : Color.clear)
-                    }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .onChange(of: focusedSegment) {
+                    guard let index = focusedSegment else { return }
+                    withAnimation { proxy.scrollTo(Self.rowID(index), anchor: .center) }
                 }
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
         }
         .alert("Rename", isPresented: $isRenaming) {
             TextField(store.name(of: track), text: $draftName)
@@ -147,6 +77,133 @@ struct TrackDetails: View {
             Text("The gap will show as a straight line again. Your GPX file isn't changed either way.")
         }
     }
+
+    // MARK: - Части экрана
+
+    /// Назад, название и дата, правка (меню) и «поделиться».
+    private var header: some View {
+        HStack(spacing: 12) {
+            Button(action: onBack) {
+                Image(systemName: "chevron.left")
+                    .font(.title3.weight(.semibold))
+                    .frame(width: 32, height: 32)
+            }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.circle)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(store.name(of: track))
+                    .font(.title3.bold())
+                    .lineLimit(2)
+                Text(track.startDate.formatted(date: .abbreviated, time: .shortened))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+
+            // Карандаш: переименовать, поправить часть поездки, отменить все правки.
+            Menu {
+                Button("Rename", systemImage: "character.cursor.ibeam") {
+                    draftName = store.names.custom[track.id] ?? ""
+                    isRenaming = true
+                }
+                Button("Edit part of the ride", systemImage: "scissors") {
+                    onEditPart(focusedSegment)
+                }
+                if !track.edits.isEmpty {
+                    Button("Undo all edits", systemImage: "arrow.uturn.backward", role: .destructive) {
+                        isUndoingEdits = true
+                    }
+                }
+            } label: {
+                Image(systemName: "pencil")
+                    .font(.title3.weight(.semibold))
+                    .frame(width: 32, height: 32)
+            }
+            .menuStyle(.button)
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.circle)
+            .confirmationDialog("Undo all edits of this ride?", isPresented: $isUndoingEdits,
+                                titleVisibility: .visible) {
+                Button("Undo all edits", role: .destructive) {
+                    Task { await store.setEdits(RideEdits(), for: track.id) }
+                }
+            } message: {
+                Text("Trims, bad GPS marks and type changes go back to how the ride was recorded.")
+            }
+
+            // Отдаём оригинальный GPX: AirDrop, «Файлы», Komoot…
+            ShareLink(item: track.fileURL) {
+                Image(systemName: "square.and.arrow.up")
+                    .font(.title3.weight(.semibold))
+                    .frame(width: 32, height: 32)
+            }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.circle)
+        }
+    }
+
+    /// Цифры поездки и полоска пропорций.
+    private var numbers: some View {
+        Section {
+            LabeledContent("Distance", value: Fmt.distance(track.distance))
+            LabeledContent("Moving time", value: Fmt.duration(analysis.movingTime))
+            LabeledContent("Total time", value: Fmt.duration(track.duration))
+            ForEach(SegmentKind.travelKinds, id: \.self) { kind in
+                let meters = analysis.distance(of: kind)
+                if meters > 0 {
+                    LabeledContent {
+                        Text(Fmt.distance(meters))
+                    } label: {
+                        Label {
+                            Text(kind.title)
+                        } icon: {
+                            Image(systemName: kind.symbol).foregroundStyle(kind.color)
+                        }
+                    }
+                }
+            }
+            if track.restoredDistance > 0 {
+                LabeledContent("Restored", value: Fmt.distance(track.restoredDistance))
+            }
+            LabeledContent("Stops", value: stopsSummary)
+            ModeBar(analysis: analysis)
+                .padding(.vertical, 4)
+        }
+    }
+
+    /// Хронология: кусок за куском, со временем «с — по». Нажатие — показать кусок на карте;
+    /// у выбранного куска — «Edit this part», у пропусков — восстановление пути.
+    private var timeline: some View {
+        Section("Timeline") {
+            ForEach(analysis.segments.indices, id: \.self) { index in
+                VStack(alignment: .leading, spacing: 8) {
+                    Button {
+                        onFocus(index)
+                    } label: {
+                        SegmentRow(segment: analysis.segments[index], track: track,
+                                   restored: track.restoration(of: index))
+                    }
+                    .buttonStyle(.plain)
+                    if analysis.segments[index].kind == .gap {
+                        gapActions(index)
+                            .padding(.leading, 40)
+                    }
+                    if index == focusedSegment {
+                        Button("Edit this part", systemImage: "scissors") { onEditPart(index) }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .padding(.leading, 40)
+                    }
+                }
+                .id(Self.rowID(index))
+                .listRowBackground(index == focusedSegment ? Color.orange.opacity(0.18) : Color.clear)
+            }
+        }
+    }
+
+    /// Метка строки хронологии — чтобы прокрутить к ней.
+    private static func rowID(_ index: Int) -> String { "segment-\(index)" }
 
     /// Кнопки у куска «без GPS»: восстановить путь, а если уже восстановлен — поправить или убрать.
     /// Свой стиль у кнопок — чтобы в строке списка каждая нажималась отдельно.
@@ -178,7 +235,7 @@ struct TrackDetails: View {
     }
 }
 
-/// Одна строка хронологии: значок, вид, длительность и длина, время начала.
+/// Одна строка хронологии: значок, вид, длительность и длина, время начала и конца.
 /// Восстановленный пропуск — «Restored · by bike» и длина восстановленного пути.
 private struct SegmentRow: View {
     let segment: Segment
@@ -197,7 +254,8 @@ private struct SegmentRow: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            Text(Fmt.time(start, trackStart: track.startDate))
+            // Расписание: с какого по какое время.
+            Text("\(Fmt.time(start, trackStart: track.startDate))–\(Fmt.time(end, trackStart: track.startDate))")
                 .font(.subheadline.monospacedDigit())
                 .foregroundStyle(.secondary)
         }

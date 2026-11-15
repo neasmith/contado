@@ -7,8 +7,8 @@
 
 import Foundation
 
-/// Чем был кусок трека.
-nonisolated enum SegmentKind: Sendable {
+/// Чем был кусок трека. Строкой — чтобы хранить в файле правок (RideEdits.swift).
+nonisolated enum SegmentKind: String, Codable, Sendable {
     case bike       // на велосипеде
     case walk       // пешком
     case vehicle    // транспорт, пока GPS работает: автобус, трамвай, машина
@@ -30,6 +30,13 @@ nonisolated struct Segment: Sendable {
     var startIndex: Int
     var endIndex: Int
     var distance: Double = 0    // метры, заполняется в конце анализа
+    var locked = false          // в куске есть твоя правка: его не перекрашиваем в соседа
+}
+
+/// Твои правки, которые меняет анализ (их готовит RideEdits.analysisEdits).
+nonisolated struct AnalysisEdits: Sendable {
+    var gapSteps: Set<Int> = []     // шаги, где вырезан плохой GPS: точно «без GPS»
+    var kinds: [(from: Double, to: Double, kind: SegmentKind)] = []   // время — секунды с 1970 года
 }
 
 /// Итог анализа одного трека.
@@ -80,7 +87,8 @@ nonisolated enum Thresholds {
 }
 
 nonisolated enum TrackAnalyzer {
-    static func analyze(points: [TrackPoint], activityType: String?) -> TrackAnalysis {
+    static func analyze(points: [TrackPoint], activityType: String?,
+                        edits: AnalysisEdits = AnalysisEdits()) -> TrackAnalysis {
         let n = points.count
         guard n >= 2 else { return TrackAnalysis(mode: .foot, segments: [], movingTime: 0) }
         let steps = n - 1
@@ -146,11 +154,26 @@ nonisolated enum TrackAnalyzer {
             }
         }
 
+        // 3b. Твои правки: где вырезан плохой GPS — «без GPS», где выбрал вид — твой вид.
+        //     Такие шаги потом не перекрашиваются в соседей.
+        var locked = [Bool](repeating: false, count: steps)
+        for k in edits.gapSteps where k < steps {
+            kinds[k] = .gap
+            locked[k] = true
+        }
+        for change in edits.kinds {
+            for k in 0..<steps where t[k] >= change.from - 0.01 && t[k + 1] <= change.to + 0.01 {
+                kinds[k] = change.kind
+                locked[k] = true
+            }
+        }
+
         // 4. Склеиваем шаги одного вида в куски, слишком короткие вливаем в соседей.
         var segments: [Segment] = []
         var start = 0
         for k in 1...steps where k == steps || kinds[k] != kinds[start] {
-            segments.append(Segment(kind: kinds[start], startIndex: start, endIndex: k))
+            segments.append(Segment(kind: kinds[start], startIndex: start, endIndex: k,
+                                    locked: locked[start..<k].contains(true)))
             start = k
         }
         segments = mergeShortSegments(segments, t: t)
@@ -242,7 +265,7 @@ nonisolated enum TrackAnalyzer {
 
         while true {
             var shortest: Int?
-            for i in segments.indices {
+            for i in segments.indices where !segments[i].locked {
                 guard let minimum = Thresholds.minDuration(of: segments[i].kind),
                       duration(segments[i]) < minimum,
                       !movingNeighbours(of: i).isEmpty else { continue }
@@ -260,6 +283,7 @@ nonisolated enum TrackAnalyzer {
             for s in segments {
                 if let last = merged.last, last.kind == s.kind {
                     merged[merged.count - 1].endIndex = s.endIndex
+                    merged[merged.count - 1].locked = last.locked || s.locked
                 } else {
                     merged.append(s)
                 }
