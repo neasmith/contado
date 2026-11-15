@@ -20,9 +20,11 @@ struct ContentView: View {
     @State private var gapEdit: GapEdit?                         // пропуск, который сейчас восстанавливают
     @State private var gapRouting: Task<Void, Never>?            // текущий запрос пути для пропуска
     @State private var panelBeforeGap: PresentationDetent = .medium
+    @State private var gapQueue: [Int] = []                      // «все пропуски подряд»: какие ещё впереди
+    @State private var gapQueueTotal = 0                         // сколько всего в этом проходе (0 — не идём подряд)
 
     private let panelSmall: PresentationDetent = .height(110)
-    private let panelGap: PresentationDetent = .height(280)
+    private let panelGap: PresentationDetent = .height(250)
 
     var body: some View {
         mapLayer
@@ -93,7 +95,8 @@ struct ContentView: View {
                                         gap: gapEdit),
                         camera: camera,
                         panel: mapPanel,
-                        onTap: handleTap)
+                        onTap: handleTap,
+                        onGapGesture: handleGapGesture)
             .equatable()
     }
 
@@ -124,12 +127,13 @@ struct ContentView: View {
             switch mode {
             case .activities:
                 if let gapEdit {
-                    GapEditCard(edit: gapEdit, onSave: saveGap, onCancel: finishGapEdit,
-                                onUndo: undoGapPoint, onClear: clearGapPoints)
+                    GapEditCard(edit: gapEdit, progress: gapProgress, onSave: saveGap,
+                                onSkip: gapQueueTotal > 0 ? nextGap : nil,
+                                onCancel: finishGapEdit, onUndo: undoGapPoint)
                 } else {
                     ActivitiesPanel(selectedID: selectedID, focusedSegment: focusedSegment, ridesHere: ridesHere,
                                     onSelect: select, onBack: deselect, onFocus: focus,
-                                    onRestoreGap: startGapEdit,
+                                    onRestoreGap: restoreOneGap, onRestoreAllGaps: restoreAllGaps,
                                     onCloseRidesHere: { ridesHere = nil })
                 }
             case .places:
@@ -267,8 +271,40 @@ struct ContentView: View {
 
     // MARK: - Восстановление пропуска
 
-    /// Нажали «Restore» или «Edit» у куска «без GPS». Уже восстановленный — открываем как был,
-    /// новый — сразу просим путь.
+    /// «Restore route» / «Edit route» у одного куска «без GPS».
+    private func restoreOneGap(_ index: Int) {
+        gapQueue = []
+        gapQueueTotal = 0
+        startGapEdit(index)
+    }
+
+    /// «Restore N GPS gaps»: все невосстановленные пропуски поездки по порядку.
+    /// Камера подлетает к каждому, ты сохраняешь, правишь или пропускаешь — и сразу следующий.
+    private func restoreAllGaps() {
+        guard let track = selectedTrack else { return }
+        let todo = track.gapIndices.filter { track.restoration(of: $0) == nil }
+        guard let first = todo.first else { return }
+        gapQueue = Array(todo.dropFirst())
+        gapQueueTotal = todo.count
+        startGapEdit(first)
+    }
+
+    /// Следующий пропуск в проходе «все подряд» (после Save или Skip); больше нет — конец.
+    private func nextGap() {
+        guard !gapQueue.isEmpty else {
+            finishGapEdit()
+            return
+        }
+        startGapEdit(gapQueue.removeFirst())
+    }
+
+    /// «2 of 5» — какой по счёту пропуск в проходе «все подряд».
+    private var gapProgress: String? {
+        guard gapQueueTotal > 0 else { return nil }
+        return "\(gapQueueTotal - gapQueue.count) of \(gapQueueTotal)"
+    }
+
+    /// Открыть пропуск для правки. Уже восстановленный — как был, новый — сразу просим путь.
     private func startGapEdit(_ index: Int) {
         guard let track = selectedTrack, track.analysis.segments.indices.contains(index) else { return }
         let segment = track.analysis.segments[index]
@@ -329,10 +365,21 @@ struct ContentView: View {
         routeGap()
     }
 
-    private func clearGapPoints() {
-        guard var edit = gapEdit, !edit.via.isEmpty else { return }
-        edit.history.append(edit.via)
-        edit.via = []
+    /// Точки на карте: убрать нажатием, передвинуть или вставить на путь перетаскиванием.
+    private func handleGapGesture(_ gesture: GapGesture) {
+        guard var edit = gapEdit else { return }
+        let before = edit.via
+        switch gesture {
+        case .remove(let index):
+            guard edit.via.indices.contains(index) else { return }
+            edit.via.remove(at: index)
+        case .move(let index, let point):
+            guard edit.via.indices.contains(index) else { return }
+            edit.via[index] = point
+        case .insert(let index, let point):
+            edit.via.insert(point, at: min(max(index, 0), edit.via.count))
+        }
+        edit.history.append(before)
         gapEdit = edit
         routeGap()
     }
@@ -341,14 +388,20 @@ struct ContentView: View {
         guard let edit = gapEdit, !edit.isRouting, edit.route.count >= 2,
               let track = store.tracks.first(where: { $0.id == edit.trackID }) else { return }
         store.saveRestoration(edit.restored, for: track)
-        finishGapEdit()
+        if gapQueueTotal > 0 {
+            nextGap()
+        } else {
+            finishGapEdit()
+        }
     }
 
-    /// Закончить правку (Save, Cancel или смена режима): панель — на прежнюю высоту.
+    /// Закончить правку (Save, Cancel, Stop или смена режима): панель — на прежнюю высоту.
     private func finishGapEdit() {
         gapRouting?.cancel()
         gapRouting = nil
         gapEdit = nil
+        gapQueue = []
+        gapQueueTotal = 0
         panelHeight = panelBeforeGap
     }
 
@@ -372,6 +425,7 @@ private struct MapLayer: View, Equatable {
     let camera: MapCameraTarget
     let panel: MapPanel
     let onTap: (MapTap) -> Void
+    let onGapGesture: (GapGesture) -> Void
 
     /// Сравниваем только короткие признаки, а не тысячи точек.
     static func == (a: MapLayer, b: MapLayer) -> Bool {
@@ -379,7 +433,7 @@ private struct MapLayer: View, Equatable {
     }
 
     var body: some View {
-        MapLibreView(scene: scene, camera: camera, panel: panel, onTap: onTap)
+        MapLibreView(scene: scene, camera: camera, panel: panel, onTap: onTap, onGapGesture: onGapGesture)
             .ignoresSafeArea()
     }
 }

@@ -36,43 +36,58 @@ struct GapEdit {
     }
 }
 
+/// Что сделал палец с точками пропуска на карте (нажатие на пустое место — обычный MapTap).
+enum GapGesture {
+    case remove(Int)              // нажал на свою точку номер N — убрать её
+    case move(Int, GeoPoint)      // перетащил свою точку номер N сюда
+    case insert(Int, GeoPoint)    // потянул за путь — новая точка, станет точкой номер N
+}
+
 /// Карточка в панели, пока восстанавливаешь пропуск.
+/// В режиме «все пропуски подряд» (progress не nil) — ещё «2 of 5» и Skip, а Save сразу ведёт к следующему.
 struct GapEditCard: View {
     let edit: GapEdit
+    let progress: String?               // «2 of 5», если идём по всем пропускам подряд
     let onSave: () -> Void
+    let onSkip: (() -> Void)?           // только в режиме «все подряд»
     let onCancel: () -> Void
     let onUndo: () -> Void
-    let onClear: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
+            HStack(spacing: 8) {
                 Text("Restore route").font(.title3.bold())
+                if let progress {
+                    Text(progress)
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
                 Spacer()
                 if edit.isRouting { ProgressView() }
             }
             Text(status)
                 .font(.subheadline)
                 .foregroundStyle(edit.problem == nil ? Color.secondary : Color.orange)
-            Text(hint)
+            Text("Tap the map to add a point. Hold and drag a point or the route to move it. Tap a point to remove it.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
-                Button("Undo", systemImage: "arrow.uturn.backward", action: onUndo)
-                    .disabled(edit.history.isEmpty)
-                Button("Clear points", systemImage: "xmark", action: onClear)
-                    .disabled(edit.via.isEmpty)
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            HStack {
-                Button("Cancel", role: .cancel, action: onCancel)
-                    .buttonStyle(.bordered)
+                Button(progress == nil ? "Cancel" : "Stop", role: .cancel, action: onCancel)
+                Button(action: onUndo) {
+                    Image(systemName: "arrow.uturn.backward")
+                }
+                .accessibilityLabel("Undo")
+                .disabled(edit.history.isEmpty)
                 Spacer()
-                Button("Save", action: onSave)
+                if let onSkip {
+                    Button("Skip", action: onSkip)
+                }
+                Button(progress == nil ? "Save" : "Save & next", action: onSave)
                     .buttonStyle(.borderedProminent)
                     .disabled(edit.isRouting || edit.route.count < 2)
             }
+            .buttonStyle(.bordered)
             // Условие сервера маршрутов: показать авторов данных и ссылку «поправить карту».
             HStack(spacing: 4) {
                 Text("Routes: OSRM by FOSSGIS · © OpenStreetMap contributors ·")
@@ -92,18 +107,11 @@ struct GapEditCard: View {
         if edit.isRouting && edit.route.isEmpty { return "Finding a route…" }
         if let problem = edit.problem { return problem }
         let distance = Fmt.distance(GeoPoint.length(of: edit.route))
+        let points = edit.via.isEmpty ? "" : " · \(edit.via.count) point\(edit.via.count == 1 ? "" : "s")"
         switch edit.source {
-        case .bike: return "By bike · \(distance)"
-        case .walk: return "On foot · \(distance) · no bike route here"
-        case .straight: return "Straight line · \(distance) · no route found"
-        }
-    }
-
-    private var hint: String {
-        switch edit.via.count {
-        case 0: return "Tap the map to add a point you passed through."
-        case 1: return "1 point added. Tap the map to add more."
-        default: return "\(edit.via.count) points added. Tap the map to add more."
+        case .bike: return "By bike · \(distance)\(points)"
+        case .walk: return "On foot · \(distance)\(points) · no bike route here"
+        case .straight: return "Straight line · \(distance)\(points) · no route found"
         }
     }
 }

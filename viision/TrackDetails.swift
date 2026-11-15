@@ -19,6 +19,7 @@ struct TrackDetails: View {
     let onBack: () -> Void            // «назад к списку»
     let onFocus: (Int) -> Void        // нажали на кусок номер N
     let onRestoreGap: (Int) -> Void   // «Restore» / «Edit» у куска «без GPS» номер N
+    let onRestoreAllGaps: () -> Void  // все невосстановленные пропуски подряд
 
     private var analysis: TrackAnalysis { track.analysis }
 
@@ -68,6 +69,18 @@ struct TrackDetails: View {
             .padding(.bottom, 8)
 
             List {
+                // Пропуски легко пропустить в длинной хронологии — одна кнопка проводит по всем подряд.
+                if gapsLeft > 0 {
+                    Button {
+                        onRestoreAllGaps()
+                    } label: {
+                        Label(gapsLeft == 1 ? "Restore 1 GPS gap" : "Restore \(gapsLeft) GPS gaps",
+                              systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .listRowSeparator(.hidden)
+                }
                 Section {
                     LabeledContent("Distance", value: Fmt.distance(track.distance))
                     LabeledContent("Moving time", value: Fmt.duration(analysis.movingTime))
@@ -154,6 +167,11 @@ struct TrackDetails: View {
         }
         .buttonStyle(.bordered)
         .controlSize(.small)
+    }
+
+    /// Сколько пропусков ещё не восстановлено.
+    private var gapsLeft: Int {
+        track.gapIndices.filter { track.restoration(of: $0) == nil }.count
     }
 
     private var stopsSummary: String {

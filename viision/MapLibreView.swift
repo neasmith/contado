@@ -75,6 +75,7 @@ struct MapLibreView: UIViewRepresentable {
     let camera: MapCameraTarget
     let panel: MapPanel
     let onTap: (MapTap) -> Void
+    let onGapGesture: (GapGesture) -> Void
 
     func makeCoordinator() -> MapCoordinator { MapCoordinator() }
 
@@ -100,13 +101,23 @@ struct MapLibreView: UIViewRepresentable {
         }
         view.addGestureRecognizer(tap)
 
+        // Удержание пальца — схватить точку пропуска или его путь и тащить (только пока правишь пропуск).
+        // Короткое нажатие ждёт, не удержание ли это: удержание сразу отпадает, когда палец поднят.
+        let hold = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(MapCoordinator.handleHold(_:)))
+        hold.minimumPressDuration = 0.25
+        hold.delegate = context.coordinator
+        view.addGestureRecognizer(hold)
+        tap.require(toFail: hold)
+
         context.coordinator.mapView = view
         context.coordinator.onTap = onTap
+        context.coordinator.onGapGesture = onGapGesture
         return view
     }
 
     func updateUIView(_ view: MLNMapView, context: Context) {
         context.coordinator.onTap = onTap
+        context.coordinator.onGapGesture = onGapGesture
         context.coordinator.update(scene: scene, camera: camera, panel: panel)
     }
 }
@@ -116,6 +127,7 @@ struct MapLibreView: UIViewRepresentable {
 final class MapCoordinator: NSObject {
     weak var mapView: MLNMapView?
     var onTap: ((MapTap) -> Void)?
+    var onGapGesture: ((GapGesture) -> Void)?
 
     private var style: MLNStyle?
     private var scene: MapScene?
@@ -132,6 +144,13 @@ final class MapCoordinator: NSObject {
     private var drawnGap: String?
     private var movedCameraID: UUID?
     private var hasMoved = false
+
+    /// Что сейчас тащит палец, пока правишь пропуск.
+    private enum DragTarget {
+        case move(Int)      // свою точку номер N
+        case insert(Int)    // путь: появится новая точка номер N
+    }
+    private var dragTarget: DragTarget?
 
     func update(scene: MapScene, camera: MapCameraTarget, panel: MapPanel) {
         self.scene = scene
@@ -193,6 +212,10 @@ final class MapCoordinator: NSObject {
             drawnGap = gap
             set(MapLayers.gapRoute, MapShapes.gapRoute(scene.gap), in: style)
             set(MapLayers.gapPoints, MapShapes.gapPoints(scene.gap), in: style)
+            // «Резинка» после перетаскивания висит, пока не пришёл новый путь.
+            if scene.gap?.isRouting != true, dragTarget == nil {
+                set(MapLayers.gapDrag, MapShapes.empty, in: style)
+            }
         }
 
         let look = "\(scene.mode)-\(scene.selectedID != nil)"
@@ -223,10 +246,21 @@ final class MapCoordinator: NSObject {
     // MARK: Нажатие
 
     /// Какие поездки под пальцем: ищем линии треков в квадрате 44×44 точки вокруг нажатия.
+    /// Пока правишь пропуск: нажатие на свою точку убирает её, на пустое место — добавляет точку.
     @objc func handleTap(_ gesture: UITapGestureRecognizer) {
         guard gesture.state == .ended, let mapView else { return }
         let point = gesture.location(in: mapView)
         let coordinate = mapView.convert(point, toCoordinateFrom: mapView)
+        if let gap = scene?.gap {
+            if let index = viaIndex(near: point, in: gap) {
+                UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+                onGapGesture?(.remove(index))
+            } else {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                onTap?(MapTap(coordinate: coordinate, trackIDs: []))
+            }
+            return
+        }
         let rect = CGRect(x: point.x - 22, y: point.y - 22, width: 44, height: 44)
         var layers: Set<String> = []
         for source in [MapLayers.tracks, MapLayers.selected] {
@@ -239,6 +273,121 @@ final class MapCoordinator: NSObject {
             }
         }
         onTap?(MapTap(coordinate: coordinate, trackIDs: ids))
+    }
+
+    // MARK: Перетаскивание точек пропуска
+
+    /// Удержали палец: схватили свою точку или путь. Пока тащишь — карта не двигается,
+    /// от соседних точек к пальцу тянется «резинка». Отпустил — путь пересчитывается.
+    @objc func handleHold(_ gesture: UILongPressGestureRecognizer) {
+        guard let mapView else { return }
+        let location = gesture.location(in: mapView)
+        let coordinate = mapView.convert(location, toCoordinateFrom: mapView)
+        let point = GeoPoint(latitude: coordinate.latitude, longitude: coordinate.longitude)
+        switch gesture.state {
+        case .began:
+            guard let gap = scene?.gap, let target = gapTarget(at: location) else { return }
+            dragTarget = target
+            mapView.isScrollEnabled = false
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            showDrag(to: point, gap: gap)
+        case .changed:
+            guard let gap = scene?.gap else { return }
+            showDrag(to: point, gap: gap)
+        case .ended:
+            mapView.isScrollEnabled = true
+            guard let target = dragTarget else { return }
+            dragTarget = nil
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            switch target {
+            case .move(let index): onGapGesture?(.move(index, point))
+            case .insert(let index): onGapGesture?(.insert(index, point))
+            }
+        default:
+            // Отменено (например, пришёл звонок) — всё как было.
+            mapView.isScrollEnabled = true
+            dragTarget = nil
+            if let style {
+                set(MapLayers.gapDrag, MapShapes.empty, in: style)
+                set(MapLayers.gapPoints, MapShapes.gapPoints(scene?.gap), in: style)
+            }
+        }
+    }
+
+    /// Точка под пальцем — двигается, «резинка» — от соседних точек к пальцу.
+    private func showDrag(to point: GeoPoint, gap: GapEdit) {
+        guard let style, let target = dragTarget else { return }
+        let stops = [gap.start] + gap.via + [gap.end]
+        var moved = gap
+        let band: [GeoPoint]
+        switch target {
+        case .move(let index):
+            guard gap.via.indices.contains(index) else { return }
+            moved.via[index] = point
+            band = [stops[index], point, stops[index + 2]]       // соседи: до и после этой точки
+        case .insert(let index):
+            let at = min(max(index, 0), gap.via.count)
+            moved.via.insert(point, at: at)
+            band = [stops[at], point, stops[at + 1]]
+        }
+        set(MapLayers.gapPoints, MapShapes.gapPoints(moved), in: style)
+        set(MapLayers.gapDrag, MapShapes.gapDrag(band, color: gap.kind.color.mapString()), in: style)
+    }
+
+    /// Что можно схватить в этом месте экрана: свою точку (ближе 26 точек экрана) или путь (ближе 22).
+    private func gapTarget(at location: CGPoint) -> DragTarget? {
+        guard let mapView, let gap = scene?.gap else { return nil }
+        if let index = viaIndex(near: location, in: gap) { return .move(index) }
+        guard gap.route.count >= 2 else { return nil }
+        let line = gap.route.map { mapView.convert(Self.coordinate($0), toPointTo: mapView) }
+        guard let touched = Self.progress(of: location, along: line, within: 22) else { return nil }
+        // Новая точка встаёт между теми твоими точками, между которыми схватил путь.
+        let before = gap.via.filter { via in
+            let screen = mapView.convert(Self.coordinate(via), toPointTo: mapView)
+            return (Self.progress(of: screen, along: line, within: .infinity) ?? 0) < touched
+        }
+        return .insert(before.count)
+    }
+
+    /// Номер своей точки рядом с местом на экране (ближе 26 точек), если есть.
+    private func viaIndex(near location: CGPoint, in gap: GapEdit) -> Int? {
+        guard let mapView else { return nil }
+        var best: (index: Int, distance: CGFloat)?
+        for (index, via) in gap.via.enumerated() {
+            let screen = mapView.convert(Self.coordinate(via), toPointTo: mapView)
+            let dx = screen.x - location.x, dy = screen.y - location.y
+            let distance = (dx * dx + dy * dy).squareRoot()
+            if distance <= 26, distance < (best?.distance ?? .infinity) {
+                best = (index, distance)
+            }
+        }
+        return best?.index
+    }
+
+    /// Где на линии ближайшее к точке место: номер отрезка плюс доля отрезка (2.5 — середина третьего).
+    /// Дальше within точек экрана — nil.
+    private static func progress(of point: CGPoint, along line: [CGPoint], within limit: CGFloat) -> Double? {
+        var best: (distance: CGFloat, progress: Double)?
+        for k in line.indices.dropLast() {
+            let a = line[k], b = line[k + 1]
+            let dx = b.x - a.x, dy = b.y - a.y
+            let length2 = dx * dx + dy * dy
+            var t: CGFloat = 0
+            if length2 > 0 {
+                t = max(0, min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / length2))
+            }
+            let x = a.x + t * dx - point.x, y = a.y + t * dy - point.y
+            let distance = (x * x + y * y).squareRoot()
+            if distance < (best?.distance ?? .infinity) {
+                best = (distance, Double(k) + Double(t))
+            }
+        }
+        guard let best, best.distance <= limit else { return nil }
+        return best.progress
+    }
+
+    private static func coordinate(_ point: GeoPoint) -> CLLocationCoordinate2D {
+        CLLocationCoordinate2D(latitude: point.latitude, longitude: point.longitude)
     }
 
     // MARK: Камера
@@ -267,12 +416,21 @@ final class MapCoordinator: NSObject {
         var bottom: CGFloat
         switch panel {
         case .small: bottom = 110 + 24
-        case .gapEdit: bottom = 280 + 24
+        case .gapEdit: bottom = 250 + 24
         case .medium, .large: bottom = height * 0.5 + 16
         }
         // На маленьком экране оставляем карте хотя бы 120 точек.
         bottom = min(bottom, max(24, height - top - 120))
         return UIEdgeInsets(top: top, left: 24, bottom: bottom, right: 24)
+    }
+}
+
+extension MapCoordinator: UIGestureRecognizerDelegate {
+    /// Удержание начинается, только если под пальцем точка или путь пропуска, который правишь.
+    /// Иначе оно сразу отпадает, и карта ведёт себя как обычно.
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer is UILongPressGestureRecognizer, let mapView else { return true }
+        return gapTarget(at: gestureRecognizer.location(in: mapView)) != nil
     }
 }
 
@@ -304,6 +462,7 @@ enum MapLayers {
     static let relief = "v-relief"
     static let gapRoute = "v-gap-route"
     static let gapPoints = "v-gap-points"
+    static let gapDrag = "v-gap-drag"
 
     /// Пунктир восстановленного: штрих и промежуток — в толщинах линии.
     private static let restoredDash = NSExpression(forConstantValue: [2, 1.5])
@@ -324,7 +483,7 @@ enum MapLayers {
 
         var sources: [String: MLNShapeSource] = [:]
         for id in [tracks, selected, focused, stops, stopFocus, areaFill, areaLine, areaFocus, areaLabels,
-                   gapRoute, gapPoints] {
+                   gapRoute, gapDrag, gapPoints] {
             if let old = style.source(withIdentifier: id) as? MLNShapeSource {
                 sources[id] = old
             } else {
@@ -427,6 +586,14 @@ enum MapLayers {
             route.lineWidth = byZoom([5: 4, 14: 6, 17: 9])
             route.lineDashPattern = restoredDash
             insert(route)
+        }
+        if let source = sources[gapDrag] {
+            // «Резинка», пока тащишь точку: тонкая прямая от соседних точек к пальцу.
+            let band = line(gapDrag, source, strokes: nil)
+            band.lineCap = NSExpression(forConstantValue: "round")
+            band.lineWidth = byZoom([5: 2, 14: 3, 17: 4])
+            band.lineOpacity = NSExpression(forConstantValue: 0.8)
+            insert(band)
         }
 
         if let source = sources[areaLabels] {
@@ -659,6 +826,15 @@ enum MapShapes {
         let coordinates = gap.route.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
         let feature = MLNPolylineFeature(coordinates: coordinates, count: UInt(coordinates.count))
         feature.attributes = ["color": gap.kind.color.mapString()]
+        return MLNShapeCollectionFeature(shapes: [feature])
+    }
+
+    /// «Резинка» при перетаскивании точки.
+    static func gapDrag(_ points: [GeoPoint], color: String) -> MLNShape {
+        guard points.count >= 2 else { return empty }
+        let coordinates = points.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
+        let feature = MLNPolylineFeature(coordinates: coordinates, count: UInt(coordinates.count))
+        feature.attributes = ["color": color]
         return MLNShapeCollectionFeature(shapes: [feature])
     }
 
