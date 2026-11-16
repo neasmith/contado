@@ -16,6 +16,7 @@ struct TrackDetails: View {
     @State private var draftName = ""
     @State private var removingGap: Int?   // кусок, у которого спрашиваем «убрать восстановленный путь?»
     @State private var isUndoingEdits = false   // спрашиваем «отменить все правки?»
+    @State private var isDeleting = false       // спрашиваем «удалить поездку?»
 
     let track: Track
     let focusedSegment: Int?          // кусок, выбранный в хронологии
@@ -116,6 +117,10 @@ struct TrackDetails: View {
                         isUndoingEdits = true
                     }
                 }
+                // Удаление — здесь, а не свайпом по строке списка: свайп листает панель.
+                Button("Delete ride", systemImage: "trash", role: .destructive) {
+                    isDeleting = true
+                }
             } label: {
                 Image(systemName: "pencil")
                     .font(.title3.weight(.semibold))
@@ -131,6 +136,13 @@ struct TrackDetails: View {
                 }
             } message: {
                 Text("Trims, bad GPS marks and type changes go back to how the ride was recorded.")
+            }
+            .confirmationDialog("Delete this ride?", isPresented: $isDeleting, titleVisibility: .visible) {
+                Button("Delete ride", role: .destructive) {
+                    store.delete(track)
+                }
+            } message: {
+                Text("The ride, its edits and restored gaps are removed from this iPhone. Komoot isn't touched.")
             }
 
             // Отдаём оригинальный GPX: AirDrop, «Файлы», Komoot…

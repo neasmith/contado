@@ -2,7 +2,7 @@
 //  CalendarPanel.swift
 //  viision
 //
-//  Календарь в панели Activities (кнопка с календарём рядом с Komoot и «+»): сетка месяца
+//  Экран Calendar в панели снизу (слева от Activities, свайп вправо): сетка месяца
 //  (дни с поездками — кружками, ярче — больше километров) или год (столбики километров по месяцам),
 //  итоги за выбранное время и список поездок.
 //  Пока календарь открыт, карта показывает только поездки выбранного месяца, года или дня.
@@ -61,7 +61,6 @@ struct CalendarPanel: View {
     @Environment(AreaStore.self) private var areas
     @Binding var period: CalendarPeriod
     let onOpenRide: (Track) -> Void       // нажали на поездку — открыть её подробности
-    let onClose: () -> Void               // «назад» к списку поездок
 
     private var calendar: Calendar { CalendarPeriod.calendar }
 
@@ -69,27 +68,16 @@ struct CalendarPanel: View {
         let rides = store.tracks.filter { period.contains($0.startDate) }   // уже от новых к старым
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 12) {
-                    Button(action: onClose) {
-                        Image(systemName: "chevron.left")
-                            .font(.title3.weight(.semibold))
-                            .frame(width: 32, height: 32)
-                    }
-                    .buttonStyle(.bordered)
-                    .buttonBorderShape(.circle)
-                    Text("Calendar").font(.title2.bold())
-                    Spacer()
-                    Picker("Scope", selection: Binding(get: { period.scope },
-                                                       set: { period.scope = $0; period.day = nil })) {
-                        ForEach(CalendarPeriod.Scope.allCases) { Text($0.title).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(width: 150)
+                // Название экрана — во вкладках над панелью; здесь — месяц или год.
+                Picker("Scope", selection: Binding(get: { period.scope },
+                                                   set: { period.scope = $0; period.day = nil })) {
+                    ForEach(CalendarPeriod.Scope.allCases) { Text($0.title).tag($0) }
                 }
+                .pickerStyle(.segmented)
                 navigator
             }
             .padding(.horizontal, 20)
-            .padding(.top, 20)
+            .padding(.top, 10)
             .padding(.bottom, 8)
 
             List {

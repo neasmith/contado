@@ -596,7 +596,7 @@ final class MapCoordinator: NSObject {
         let top = view.safeAreaInsets.top + 56
         var bottom: CGFloat
         switch panel {
-        case .small: bottom = 110 + 24
+        case .small: bottom = 130 + 24
         case .gapEdit: bottom = 250 + 24
         case .medium, .large: bottom = height * 0.5 + 16
         }

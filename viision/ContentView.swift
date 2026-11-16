@@ -16,7 +16,7 @@ struct ContentView: View {
     @State private var selectedID: String?                       // выбранная поездка или nil
     @State private var focusedSegment: Int?                      // кусок, выбранный в хронологии
     @State private var ridesHere: [String]?                      // поездки под нажатием на карту
-    @State private var panelHeight: PresentationDetent = .height(110)   // при запуске опущена: главное — карта
+    @State private var panelHeight: PresentationDetent = .height(130)   // при запуске опущена: главное — карта
     @State private var gapEdit: GapEdit?                         // пропуск, который сейчас восстанавливают
     @State private var gapRouting: Task<Void, Never>?            // текущий запрос пути для пропуска
     @State private var panelBeforeGap: PresentationDetent = .medium      // высота панели до правки на карте
@@ -24,7 +24,6 @@ struct ContentView: View {
     @State private var gapQueue: [Int] = []                      // «все пропуски подряд»: какие ещё впереди
     @State private var gapQueueTotal = 0                         // сколько всего в этом проходе (0 — не идём подряд)
     @State private var gapsOnly = false                          // в списке — только поездки с пропусками
-    @State private var showCalendar = false                      // в панели Activities открыт календарь
     @State private var period = CalendarPeriod()                 // что выбрано в календаре
     @State private var showSettings = false                      // открыты настройки (шестерёнка наверху)
     @State private var showCredit = true                         // подпись авторов карты при запуске
@@ -32,29 +31,29 @@ struct ContentView: View {
     @AppStorage(MapSettings.relief) private var showRelief = true
     @AppStorage(MapAppearance.key) private var appearance = MapAppearance.standard
 
-    private let panelSmall: PresentationDetent = .height(110)
+    private let panelSmall: PresentationDetent = .height(130)
     private let panelGap: PresentationDetent = .height(250)
 
     var body: some View {
         mapLayer
-            .safeAreaInset(edge: .top) { modePicker }
+            .safeAreaInset(edge: .top) { topBar }
             .sheet(isPresented: .constant(true)) { panel }
             .task { await store.load() }
-            // Сменили режим: снимаем выбор поездки и ставим камеру под новый режим.
+            // Перелистнули панель на другой экран: снимаем выбор поездки и ставим камеру под новый экран.
+            // Поездка остаётся, только если перешли в Activities ради неё (из календаря).
             .onChange(of: mode) {
                 if gapEdit != nil { finishGapEdit() }
                 if partEdit != nil { finishPartEdit() }
-                selectedID = nil
-                focusedSegment = nil
-                ridesHere = nil
-                resetCamera()
+                if mode != .activities {
+                    selectedID = nil
+                    focusedSegment = nil
+                    ridesHere = nil
+                }
+                if selectedID == nil { resetCamera() }
             }
-            // Открыли или закрыли календарь, выбрали другой месяц, год или день — камера на показанные поездки.
-            .onChange(of: showCalendar) {
-                if mode == .activities && selectedID == nil { camera = overviewCamera }
-            }
+            // В календаре выбрали другой месяц, год или день — камера на его поездки.
             .onChange(of: period) {
-                if mode == .activities && showCalendar && selectedID == nil { camera = overviewCamera }
+                if mode == .calendar && selectedID == nil { camera = overviewCamera }
             }
             // Выбрали другую область — камера летит туда.
             .onChange(of: areas.placeFocusID) {
@@ -138,25 +137,15 @@ struct ContentView: View {
         return panelHeight == .large ? .large : .medium
     }
 
-    /// Сверху: переключатель режимов посередине, шестерёнка настроек справа
-    /// (родной компас карты — слева в том же ряду, его ставит MapLibreView).
+    /// Сверху: шестерёнка настроек справа (родной компас карты — слева в том же ряду, его ставит
+    /// MapLibreView). Переключатель экранов — в панели снизу (PanelTabs).
     /// При запуске под шестерёнкой — подпись авторов карты.
-    private var modePicker: some View {
-        ZStack {
-            Picker("Mode", selection: $mode) {
-                ForEach(MapMode.allCases) { item in
-                    Text(item.title).tag(item)
-                }
-            }
-            .pickerStyle(.segmented)
-            .frame(maxWidth: 240)
-            .modifier(SolidSurface(shape: Capsule(), padding: 3))
-            HStack {
-                Spacer()
-                settingsButton
-            }
-            .padding(.trailing, 8)
+    private var topBar: some View {
+        HStack {
+            Spacer()
+            settingsButton
         }
+        .padding(.trailing, 8)
         .padding(.top, 8)
         // Подпись — поверх карты, под строкой: место строки не меняется, когда подпись исчезает.
         .overlay(alignment: .bottomTrailing) {
@@ -202,26 +191,32 @@ struct ContentView: View {
         }
     }
 
+    /// Панель снизу. Обычно — три экрана, которые листаются влево-вправо: Calendar · Activities · Places.
+    /// Пока открыта поездка, список «Rides here» или правка на карте — один экран, без перелистывания:
+    /// случайный свайп не должен их закрыть.
     private var panel: some View {
         Group {
-            switch mode {
-            case .activities:
-                if let gapEdit {
-                    GapEditCard(edit: gapEdit, progress: gapProgress, onSave: saveGap,
-                                onSkip: skipGap,
-                                onCancel: finishGapEdit, onUndo: undoGapPoint)
-                } else if let partEdit, let track = store.tracks.first(where: { $0.id == partEdit.trackID }) {
-                    PartEditCard(track: track, part: partEdit, onAction: applyPart, onCancel: finishPartEdit)
-                } else {
-                    ActivitiesPanel(selectedID: selectedID, focusedSegment: focusedSegment, ridesHere: ridesHere,
-                                    gapsOnly: $gapsOnly, showCalendar: $showCalendar, period: $period,
-                                    onSelect: select, onBack: deselect, onFocus: focus,
-                                    onRestoreGap: restoreOneGap, onRestoreAllGaps: restoreAllGaps,
-                                    onEditPart: startPartEdit,
-                                    onCloseRidesHere: { ridesHere = nil })
+            if let gapEdit {
+                GapEditCard(edit: gapEdit, progress: gapProgress, onSave: saveGap,
+                            onSkip: skipGap,
+                            onCancel: finishGapEdit, onUndo: undoGapPoint)
+            } else if let partEdit, let track = store.tracks.first(where: { $0.id == partEdit.trackID }) {
+                PartEditCard(track: track, part: partEdit, onAction: applyPart, onCancel: finishPartEdit)
+            } else if mode == .activities && (selectedID != nil || ridesHere != nil) {
+                activitiesPanel
+            } else {
+                VStack(spacing: 0) {
+                    PanelTabs(mode: $mode)
+                    TabView(selection: $mode) {
+                        CalendarPanel(period: $period, onOpenRide: openFromCalendar)
+                            .tag(MapMode.calendar)
+                        activitiesPanel
+                            .tag(MapMode.activities)
+                        PlacesPanel()
+                            .tag(MapMode.places)
+                    }
+                    .tabViewStyle(.page(indexDisplayMode: .never))
                 }
-            case .places:
-                PlacesPanel()
             }
         }
         .environment(store)
@@ -238,6 +233,28 @@ struct ContentView: View {
         .presentationBackgroundInteraction(isEditingOnMap ? .enabled : .enabled(upThrough: .medium))
         .presentationDragIndicator(isEditingOnMap ? .hidden : .visible)
         .interactiveDismissDisabled()
+    }
+
+    private var activitiesPanel: some View {
+        ActivitiesPanel(selectedID: selectedID, focusedSegment: focusedSegment, ridesHere: ridesHere,
+                        gapsOnly: $gapsOnly,
+                        onSelect: select, onBack: deselect, onFocus: focus,
+                        onRestoreGap: restoreOneGap, onRestoreAllGaps: restoreAllGaps,
+                        onEditPart: startPartEdit,
+                        onOpenCalendar: openCalendar,
+                        onCloseRidesHere: { ridesHere = nil })
+    }
+
+    /// Перелистнуть панель на календарь (с месяцем — сразу на него).
+    private func openCalendar(_ month: Date?) {
+        if let month { period = CalendarPeriod(scope: .month, anchor: month, day: nil) }
+        withAnimation(.snappy) { mode = .calendar }
+    }
+
+    /// Поездка из календаря — открыть её в Activities.
+    private func openFromCalendar(_ track: Track) {
+        mode = .activities
+        select(track)
     }
 
     /// Выбранная область на карте: в Places — открытая область.
@@ -281,7 +298,7 @@ struct ContentView: View {
     }
 
     /// Поездки на карте: пока в панели открыт календарь — только выбранного месяца, года или дня, иначе все.
-    private var calendarFilter: Bool { mode == .activities && showCalendar }
+    private var calendarFilter: Bool { mode == .calendar }
 
     private var mapTracks: [Track] {
         calendarFilter ? store.tracks.filter { period.contains($0.startDate) } : store.tracks
@@ -301,7 +318,7 @@ struct ContentView: View {
     /// В Activities — обзор поездок, в Places — открытая область.
     private func resetCamera() {
         switch mode {
-        case .activities:
+        case .activities, .calendar:
             camera = overviewCamera
         case .places:
             if let area = areas.placeFocus, let target = areas.shaped(area) { show(target.box) }
@@ -354,6 +371,17 @@ struct ContentView: View {
                 focusedSegment = nil
                 ridesHere = found.map(\.id)
                 if panelHeight == panelSmall { panelHeight = .medium }   // чтобы список было видно
+            }
+        case .calendar:
+            // Поездка под пальцем — открыть её в Activities (несколько — список «Rides here»).
+            let found = mapTracks.filter { tap.trackIDs.contains($0.id) }
+            guard !found.isEmpty else { return }
+            mode = .activities
+            if found.count == 1, let track = found.first {
+                select(track)
+            } else {
+                ridesHere = found.map(\.id)
+                panelHeight = .medium
             }
         case .places:
             guard let focus = areas.placeFocus else { return }
@@ -689,27 +717,39 @@ private struct MapLayer: View, Equatable {
     }
 }
 
-/// Плотная поверхность: однотонный фон с лёгкой тенью вместо стекла.
-private struct SolidSurface<S: Shape>: ViewModifier {
-    let shape: S
-    let padding: CGFloat
+/// Вкладки панели над её экранами: Calendar · Activities · Places. Нажатие — перейти,
+/// а ещё панель листается свайпом влево-вправо. Подписи показывают, что соседние экраны есть.
+private struct PanelTabs: View {
+    @Binding var mode: MapMode
 
-    func body(content: Content) -> some View {
-        content
-            .padding(padding)
-            .background(Color(uiColor: .systemBackground), in: shape)
-            .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
+    var body: some View {
+        HStack(spacing: 22) {
+            ForEach(MapMode.allCases) { item in
+                Button {
+                    withAnimation(.snappy) { mode = item }
+                } label: {
+                    Text(item.title)
+                        .font(item == mode ? .headline : .subheadline)
+                        .foregroundStyle(item == mode ? Color.primary : Color.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.top, 16)
+        .padding(.bottom, 2)
+        .frame(maxWidth: .infinity)
     }
 }
 
-/// Режимы карты: все поездки и места, где был. Календарь — внутри Activities, в панели.
+/// Экраны панели (и что показывает карта): календарь, все поездки, места, где был.
 enum MapMode: CaseIterable, Identifiable {
-    case activities, places
+    case calendar, activities, places
 
     var id: Self { self }
 
     var title: String {
         switch self {
+        case .calendar: return "Calendar"
         case .activities: return "Activities"
         case .places: return "Places"
         }

@@ -11,7 +11,7 @@ struct PlacesPanel: View {
         VStack(alignment: .leading, spacing: 0) {
             header
                 .padding(.horizontal, 20)
-                .padding(.top, 20)
+                .padding(.top, 10)
                 .padding(.bottom, 8)
             if let focus = areas.placeFocus {
                 list(for: focus)

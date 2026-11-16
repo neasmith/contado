@@ -2,7 +2,8 @@
 //  ActivitiesPanel.swift
 //  viision
 //
-//  Панель снизу: список активностей или календарь, а если поездка выбрана — её подробности.
+//  Экран Activities в панели снизу (между Calendar и Places): обзор и список поездок,
+//  а если поездка выбрана — её подробности.
 //
 
 import SwiftUI
@@ -16,14 +17,13 @@ struct ActivitiesPanel: View {
     let focusedSegment: Int?
     let ridesHere: [String]?          // поездки под нажатием на карту (nil — обычный список)
     @Binding var gapsOnly: Bool       // в списке — только поездки с невосстановленными пропусками
-    @Binding var showCalendar: Bool   // вместо списка — календарь (CalendarPanel.swift)
-    @Binding var period: CalendarPeriod   // что выбрано в календаре
     let onSelect: (Track) -> Void     // нажали на поездку в списке
     let onBack: () -> Void            // «назад» из подробностей
     let onFocus: (Int) -> Void        // нажали на кусок в хронологии
     let onRestoreGap: (Int) -> Void   // «Restore» / «Edit» у куска «без GPS»
     let onRestoreAllGaps: () -> Void  // «Restore N GPS gaps»: все пропуски поездки подряд
     let onEditPart: (Int?) -> Void    // править часть поездки (кусок номер N или часть в середине)
+    let onOpenCalendar: (Date?) -> Void   // перелистнуть на календарь (с месяцем — сразу на него)
     let onCloseRidesHere: () -> Void  // «назад» из списка «Rides here»
 
     var body: some View {
@@ -34,8 +34,6 @@ struct ActivitiesPanel: View {
                              onEditPart: onEditPart)
             } else if let ids = ridesHere {
                 ridesHereList(ids)
-            } else if showCalendar {
-                CalendarPanel(period: $period, onOpenRide: onSelect, onClose: { showCalendar = false })
             } else {
                 activityList
             }
@@ -105,27 +103,11 @@ struct ActivitiesPanel: View {
         let shown = filtered ? withGaps : store.tracks
         return VStack(spacing: 0) {
             HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Activities")
-                        .font(.title2.bold())
-                    if !store.tracks.isEmpty {
-                        Text(totals)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                }
+                // Название экрана — во вкладках над панелью; здесь — сколько всего.
+                Text(store.tracks.isEmpty ? "No activities yet" : totals)
+                    .font(.headline)
                 Spacer()
                 if store.isBusy || store.isSyncing { ProgressView() }
-                // Календарь: поездки и итоги по месяцам и годам.
-                Button {
-                    showCalendar = true
-                } label: {
-                    Image(systemName: "calendar")
-                        .font(.title3.weight(.semibold))
-                        .frame(width: 32, height: 32)
-                }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.circle)
                 Button {
                     showImporter = true
                 } label: {
@@ -137,7 +119,7 @@ struct ActivitiesPanel: View {
                 .buttonBorderShape(.circle)
             }
             .padding(.horizontal, 20)
-            .padding(.top, 20)
+            .padding(.top, 10)
             .padding(.bottom, 8)
 
             List {
@@ -160,10 +142,7 @@ struct ActivitiesPanel: View {
                 // Обзор: этот месяц, месяцы за год, последняя поездка, коммуны (Overview.swift).
                 // На половине экрана видно как раз его, ниже — все поездки.
                 if !filtered && !store.tracks.isEmpty {
-                    ActivityOverview(onSelect: onSelect, onOpenMonth: { month in
-                        period = CalendarPeriod(scope: .month, anchor: month, day: nil)
-                        showCalendar = true
-                    })
+                    ActivityOverview(onSelect: onSelect, onOpenMonth: { onOpenCalendar($0) })
                 }
                 Section {
                     ForEach(shown) { track in
@@ -173,10 +152,6 @@ struct ActivitiesPanel: View {
                             TrackRow(track: track, name: store.name(of: track))
                         }
                         .buttonStyle(.plain)
-                    }
-                    .onDelete { rows in
-                        let doomed = rows.map { shown[$0] }   // сначала запоминаем, потом удаляем
-                        doomed.forEach { store.delete($0) }
                     }
                 } header: {
                     if !filtered && !store.tracks.isEmpty {
