@@ -16,7 +16,7 @@ struct ContentView: View {
     @State private var selectedID: String?                       // выбранная поездка или nil
     @State private var focusedSegment: Int?                      // кусок, выбранный в хронологии
     @State private var ridesHere: [String]?                      // поездки под нажатием на карту
-    @State private var panelHeight: PresentationDetent = .medium
+    @State private var panelHeight: PresentationDetent = .height(110)   // при запуске опущена: главное — карта
     @State private var gapEdit: GapEdit?                         // пропуск, который сейчас восстанавливают
     @State private var gapRouting: Task<Void, Never>?            // текущий запрос пути для пропуска
     @State private var panelBeforeGap: PresentationDetent = .medium      // высота панели до правки на карте
@@ -178,12 +178,12 @@ struct ContentView: View {
     /// и может исчезнуть через 5 секунд, если её можно найти потом (Settings → About).
     private var mapCredit: some View {
         Link(destination: URL(string: "https://www.openstreetmap.org/copyright")!) {
+            // Без подложки, как подписи на самой карте: тёмный текст с белым ореолом читается на любом фоне.
             Text("OpenFreeMap © OpenMapTiles · © OpenStreetMap contributors")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(.regularMaterial, in: Capsule())
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(Color(white: 0.25))
+                .shadow(color: .white, radius: 1)
+                .shadow(color: .white, radius: 2)
         }
         .task {
             try? await Task.sleep(for: .seconds(5))
