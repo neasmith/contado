@@ -3,9 +3,6 @@
 **A personal atlas of your rides.** All your rides on one map, the GPS gaps filled in,
 and the places you have been — municipalities, provinces, regions and countries.
 
-*Contado* is Italian for the land around a town: in the Middle Ages, every comune had its own.
-Yours is everywhere you have ridden.
-
 Contado is an iPhone app. Everything it knows about you stays on your phone.
 
 > The app is in development and not on the App Store yet.
