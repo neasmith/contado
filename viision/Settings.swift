@@ -2,7 +2,7 @@
 //  Settings.swift
 //  viision
 //
-//  Настройки (шестерёнка наверху, справа от переключателя режимов): Komoot, карта, о приложении.
+//  Настройки (шестерёнка в шапке Activities; открываются на весь экран): Komoot, карта, о приложении.
 //  В «О приложении» — кто сделал, что уходит с телефона и куда, авторы данных карты и маршрутов
 //  (подпись «i» на самой карте остаётся: её требует лицензия OpenStreetMap).
 //
@@ -93,6 +93,8 @@ struct AboutPage: View {
                            "Your email and password go to Komoot once, to get an access key. After that the access key goes to Komoot every time rides sync — when you open the app or pull the list down — and your recorded tours come back.")
                 privacyRow("Map",
                            "To draw the map, the app downloads map pieces from OpenFreeMap and elevation pieces from AWS for the area on screen. These servers can see which area you are looking at.")
+                privacyRow("Countries",
+                           "When you open the list of countries or download one, the app asks GitHub, where the maps are kept, for these files. GitHub can see which countries you download. Nothing about your rides is sent.")
                 privacyRow("Restoring gaps",
                            "Only when you tap Restore: the two ends of the gap and the points you add go to the FOSSGIS route server in Germany.")
                 privacyRow("Ride names",
@@ -111,7 +113,7 @@ struct AboutPage: View {
                        "https://github.com/tilezen/joerd/blob/master/docs/attribution.md")
                 credit("OSRM by FOSSGIS", "Bike and walking routes for gaps",
                        "https://routing.openstreetmap.de/about.html")
-                credit("Geofabrik", "OpenStreetMap extracts for the map of Italy", "https://download.geofabrik.de")
+                credit("Geofabrik", "OpenStreetMap extracts for the country maps", "https://download.geofabrik.de")
             }
 
             Section {

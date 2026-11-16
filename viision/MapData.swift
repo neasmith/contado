@@ -2,12 +2,13 @@
 //  MapData.swift
 //  viision
 //
-//  Данные карты с GitHub (репозиторий viision-data, вкладка Releases, выпуск «italy»).
-//  Их раз в месяц сам собирает build_country.py из свежей выгрузки OpenStreetMap.
-//    it-index.json         — общий файл страны: все области и длина улиц в каждой
-//    it-comuni.vpkg        — упрощённые границы всех коммун (где ты был)
-//  Там же лежат файлы провинций (точные границы и улицы) — приложение их больше не качает.
-//  Всё скачанное лежит в Documents/Maps.
+//  Карты стран с GitHub (репозиторий viision-data, вкладка Releases, выпуск «maps»).
+//  Их раз в месяц сам собирает build_country.py из свежих выгрузок OpenStreetMap.
+//    catalog.json          — список стран: название, размер, сколько коммун, грубый контур
+//    <код>-index.json      — общий файл страны: все её области и контуры регионов и провинций
+//    <код>-comuni.vpkg     — упрощённые границы всех коммун страны (где ты был)
+//  Человек сам выбирает, какие страны скачать. Скачанное лежит в Documents/Maps:
+//  страна скачана, если там есть оба её файла.
 //
 
 import Foundation
@@ -16,12 +17,39 @@ import Foundation
 
 nonisolated struct MapIndex: Codable, Sendable {
     let version: Int
-    let country: String
-    let name: String
+    let country: String           // код страны: «IT»
+    let name: String              // название по-английски (у версии 2 — как в OSM)
     let date: String              // когда собраны данные — это и версия данных
     let comuniFile: String?       // файл с границами всех коммун (с версии 2)
     let comuniFileSize: Int?
+    let box: [Double]?            // основная часть страны, для камеры: мин. широта, мин. долгота, макс., макс. (с версии 3)
+    let levels: [LevelName]?      // как называть регионы и провинции этой страны (с версии 3)
     let areas: [IndexArea]
+
+    /// Название страны по-английски. У старых файлов (версия 2) в файле — местное («Italia»).
+    var englishName: String {
+        version >= 3 ? name : (Locale(identifier: "en").localizedString(forRegionCode: country) ?? name)
+    }
+
+    /// Как называть области уровня 4 и 6. У старых файлов — как у Италии.
+    var levelNames: [LevelName] {
+        levels ?? [LevelName(level: 4, one: "Region", many: "Regions", prefix: nil),
+                   LevelName(level: 6, one: "Province", many: "Provinces", prefix: country == "IT")]
+    }
+
+    var cameraBox: GeoBox? {
+        guard let box, box.count == 4 else { return nil }
+        return GeoBox(around: [GeoPoint(latitude: box[0], longitude: box[1]),
+                               GeoPoint(latitude: box[2], longitude: box[3])])
+    }
+}
+
+/// «Region / Regions», «Department / Departments»… prefix — писать «Province of Bologna».
+nonisolated struct LevelName: Codable, Sendable {
+    let level: Int
+    let one: String
+    let many: String
+    let prefix: Bool?
 }
 
 nonisolated struct IndexArea: Codable, Sendable {
@@ -29,22 +57,45 @@ nonisolated struct IndexArea: Codable, Sendable {
     let name: String
     let level: Int
     let parentID: Int64?
-    let total: Double             // м улиц внутри области
-    let streets: Int              // улиц с названием
     let outline: [[[Double]]]?    // упрощённый контур (страна, регионы, провинции): кольца из [широта, долгота]
-    let package: String?          // у провинций: имя файла с улицами
-    let packageSize: Int?         // его размер, байты
 
     /// Область в виде, привычном остальному приложению. У коммун контуров
     /// здесь нет — они берутся из файла коммун.
     var region: Region {
-        let rings = (outline ?? []).map { ring in
+        Region(id: id, name: name, level: level, parentID: parentID, rings: Rings.decode(outline))
+    }
+}
+
+nonisolated enum Rings {
+    /// Кольца из [широта, долгота] → точки.
+    static func decode(_ rings: [[[Double]]]?) -> [[GeoPoint]] {
+        (rings ?? []).map { ring in
             ring.compactMap { pair in
                 pair.count == 2 ? GeoPoint(latitude: pair[0], longitude: pair[1]) : nil
             }
         }
-        return Region(id: id, name: name, level: level, parentID: parentID, rings: rings)
     }
+}
+
+// MARK: - Список стран
+
+nonisolated struct CountryCatalog: Codable, Sendable {
+    let version: Int
+    let date: String
+    let countries: [CatalogCountry]
+}
+
+nonisolated struct CatalogCountry: Codable, Sendable, Identifiable {
+    let code: String              // «IT»
+    let name: String              // «Italy»
+    let date: String              // когда собраны данные
+    let files: [String]
+    let size: Int                 // байт всего
+    let municipalities: Int
+    let box: [Double]
+    let outline: [[[Double]]]     // грубый контур (~2 км): по нему видно, в каких странах твои поездки
+
+    var id: String { code }
 }
 
 // MARK: - Файлы и скачивание
@@ -64,30 +115,69 @@ nonisolated enum MapError: LocalizedError {
 }
 
 nonisolated enum MapFiles {
-    static let country = "it"
-    static let baseURL = URL(string: "https://github.com/neasmith/viision-data/releases/download/italy/")!
+    static let baseURL = URL(string: "https://github.com/neasmith/viision-data/releases/download/maps/")!
+    static let catalogName = "catalog.json"
 
     static var folder: URL { URL.documentsDirectory.appending(path: "Maps", directoryHint: .isDirectory) }
-    static var indexName: String { "\(country)-index.json" }
     static func url(_ name: String) -> URL { folder.appending(path: name) }
+    static func indexName(_ code: String) -> String { "\(code.lowercased())-index.json" }
+    static func comuniName(_ code: String) -> String { "\(code.lowercased())-comuni.vpkg" }
 
-    static func loadIndex() -> MapIndex? {
-        guard let data = try? Data(contentsOf: url(indexName)) else { return nil }
+    /// Скачанные страны (коды, «IT»): у кого есть и общий файл, и файл коммун.
+    static func installed() -> [String] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false))) ?? []
+        let present = Set(names)
+        return names
+            .filter { $0.hasSuffix("-index.json") }
+            .map { String($0.dropLast("-index.json".count)).uppercased() }
+            .filter { present.contains(comuniName($0)) }
+            .sorted()
+    }
+
+    static func loadIndex(_ code: String) -> MapIndex? {
+        guard let data = try? Data(contentsOf: url(indexName(code))) else { return nil }
         return try? JSONDecoder().decode(MapIndex.self, from: data)
     }
 
-    /// Скачивает общий файл страны и сохраняет его. Возвращает сами данные.
-    static func downloadIndex() async throws -> Data {
-        let (data, response) = try await URLSession.shared.data(from: baseURL.appending(path: indexName))
+    /// Скачать страну. Сначала файл коммун, потом общий файл: общий файл на телефоне —
+    /// знак, что страна скачана целиком (оборвалось посередине — страны просто нет).
+    static func install(_ code: String) async throws -> MapIndex {
+        let data = try await fetch(indexName(code))
+        let index = try JSONDecoder().decode(MapIndex.self, from: data)
+        guard let comuni = index.comuniFile else { throw MapError.outdated }
+        try await download(comuni)
+        try data.write(to: url(indexName(code)), options: .atomic)
+        return index
+    }
+
+    /// Удалить страну с телефона.
+    static func remove(_ code: String) {
+        try? FileManager.default.removeItem(at: url(indexName(code)))
+        try? FileManager.default.removeItem(at: url(comuniName(code)))
+    }
+
+    // Список стран лежит в Caches: без сети показываем последний скачанный.
+    private static var catalogCache: URL { URL.cachesDirectory.appending(path: catalogName) }
+
+    static func savedCatalog() -> CountryCatalog? {
+        guard let data = try? Data(contentsOf: catalogCache) else { return nil }
+        return try? JSONDecoder().decode(CountryCatalog.self, from: data)
+    }
+
+    static func downloadCatalog() async throws -> CountryCatalog {
+        let data = try await fetch(catalogName)
+        let catalog = try JSONDecoder().decode(CountryCatalog.self, from: data)
+        try? data.write(to: catalogCache, options: .atomic)
+        return catalog
+    }
+
+    /// Небольшой файл целиком в память.
+    private static func fetch(_ name: String) async throws -> Data {
+        let (data, response) = try await URLSession.shared.data(from: baseURL.appending(path: name))
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard code == 200 else { throw MapError.http(code) }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try data.write(to: url(indexName), options: .atomic)
         return data
-    }
-
-    static func has(_ name: String) -> Bool {
-        FileManager.default.fileExists(atPath: url(name).path(percentEncoded: false))
     }
 
     /// Скачивает файл (.vpkg) во временное место, проверяет и кладёт в Documents/Maps.
@@ -231,17 +321,17 @@ nonisolated enum MapLoader {
     }
 
     /// Все области страны с контурами: страна, регионы и провинции — из общего файла,
-    /// коммуны — из файла коммун.
+    /// коммуны — из файла коммун (пока он не загружен — коммуны без границ).
+    /// Страна называется по-английски, кварталы (были в файлах версии 2) не нужны.
     static func regions(index: MapIndex, comuni: [Region]) -> [Region] {
         var shapes: [Int64: [[GeoPoint]]] = [:]
         for area in comuni { shapes[area.id] = area.rings }
-        return index.areas.map { item in
-            var region = item.region
-            if let rings = shapes[item.id] {
-                region = Region(id: region.id, name: region.name, level: region.level,
-                                parentID: region.parentID, rings: rings)
-            }
-            return region
+        return index.areas.compactMap { item in
+            guard item.level <= 8 else { return nil }
+            let region = item.region
+            return Region(id: region.id, name: item.level == 2 ? index.englishName : region.name,
+                          level: region.level, parentID: region.parentID,
+                          rings: shapes[item.id] ?? region.rings)
         }
     }
 }

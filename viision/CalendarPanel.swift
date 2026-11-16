@@ -158,7 +158,10 @@ struct CalendarPanel: View {
                 if ascent > 0 {
                     LabeledContent("Elevation gain", value: "↑ " + Fmt.elevation(ascent))
                 }
-                LabeledContent("Municipalities", value: municipalities(rides))
+                // Стран не скачано — коммун не знаем, строки нет.
+                if areas.hasCountries {
+                    LabeledContent("Municipalities", value: municipalities(rides))
+                }
                 if rides.count > 1, let longest = rides.max(by: { $0.ownMeters < $1.ownMeters }) {
                     LabeledContent("Longest", value: "\(store.name(of: longest)) · \(Fmt.distance(longest.ownMeters))")
                 }
@@ -185,7 +188,7 @@ struct CalendarPanel: View {
 
     /// «14 · 5 new»: коммуны за это время и сколько из них впервые. Пока Places считает — «Counting…».
     private func municipalities(_ rides: [Track]) -> String {
-        guard !areas.rideVisits.isEmpty else { return "Counting…" }
+        guard areas.isCounted else { return "Counting…" }
         let here = areas.comuni(of: rides)
         let start = period.interval.start
         let before = areas.comuni(of: store.tracks.filter { $0.startDate < start })

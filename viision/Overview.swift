@@ -164,10 +164,10 @@ struct ActivityOverview: View {
 
     // MARK: - Коммуны
 
-    /// «131 municipalities · 4 new this month». Пока Places считает — ничего.
+    /// «131 municipalities · 4 new this month». Пока Places считает или стран не скачано — ничего.
     @ViewBuilder
     private func places(_ current: MonthTotal) -> some View {
-        if !areas.rideVisits.isEmpty {
+        if areas.hasCountries && areas.isCounted {
             let all = areas.comuni(of: store.tracks).count
             let before = areas.comuni(of: store.tracks.filter { $0.startDate < current.month })
             let new = areas.comuni(of: current.rides).subtracting(before).count

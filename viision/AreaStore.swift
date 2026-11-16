@@ -1,28 +1,29 @@
 import Foundation
 import Observation
 
-/// Режим Places — где ты был: все области Италии (страна → регионы → провинции → коммуны)
-/// и сколько из них ты посетил. Данные лёгкие: общий файл страны и границы коммун качаются сами.
+/// Режим Places — где ты был: скачанные страны (страна → регионы → провинции → коммуны)
+/// и сколько из них ты посетил. Человек сам выбирает, какие страны скачать (как в Organic Maps):
+/// приложение ставится без стран. Данные лёгкие: общий файл страны и границы её коммун.
 @MainActor @Observable final class AreaStore {
     enum Status: Equatable {
-        case loading                                  // общий файл и границы коммун
+        case loading                                  // общие файлы и границы коммун
         case counting                                 // поездки по областям
         case ready
         case failed(String)
     }
 
-    /// Как показывать части области в Places: у Италии — регионы, провинции или коммуны,
-    /// у региона — провинции или коммуны.
+    /// Как показывать части области в Places: у страны — регионы, провинции или коммуны,
+    /// у региона — провинции или коммуны. Как они называются, у каждой страны своё (levelName).
     enum PlaceGrouping: String, CaseIterable, Identifiable {
         case regions, provinces, comuni
 
         var id: Self { self }
 
-        var title: String {
+        var level: Int {
             switch self {
-            case .regions: return "Regions"
-            case .provinces: return "Provinces"
-            case .comuni: return "Municipalities"
+            case .regions: return 4
+            case .provinces: return 6
+            case .comuni: return 8
             }
         }
     }
@@ -33,11 +34,11 @@ import Observation
         var total = 0
     }
 
-    var status: Status = .loading
-    /// Все области с контурами.
+    var status: Status = MapFiles.installed().isEmpty ? .ready : .loading
+    /// Все области всех скачанных стран с контурами.
     private(set) var regions: [Region] = []
-    /// Упрощённые контуры и точки подписей для карты. Готовятся лениво: сразу — только страна,
-    /// регионы и провинции (их около 130), а коммуны — когда их показывают (ensureOutlines).
+    /// Упрощённые контуры и точки подписей для карты. Готовятся лениво: сразу — только страны,
+    /// регионы и провинции, а коммуны — когда их показывают (ensureOutlines).
     private(set) var outlines: [Int64: AreaOutline] = [:]
     /// Растёт, когда области собраны заново (поменялись границы) — по нему камера и карта
     /// понимают, что пора обновиться.
@@ -48,25 +49,44 @@ import Observation
     private(set) var rideVisits: [String: [Int64]] = [:]
     /// Номер страны, региона или провинции → посещённые коммуны.
     private(set) var stats: [Int64: PlaceStats] = [:]
-    /// Что открыто в Places. nil — вся страна.
+    /// Что открыто в Places. nil — список твоих стран.
     var placeFocusID: Int64? = {
-        let saved = UserDefaults.standard.integer(forKey: "placeFocusID")
-        return saved == 0 ? nil : Int64(saved)
+        let saved = UserDefaults.standard.object(forKey: "placeFocusID") as? Int
+        return saved.map(Int64.init)
     }()
     /// Выбранная группировка в Places: уровень области («2» — страна, «4» — регион) → группировка.
     private(set) var placeGroupings: [String: String] = {
         UserDefaults.standard.dictionary(forKey: "placeGrouping") as? [String: String] ?? [:]
     }()
 
+    // MARK: Страны
+
+    /// Скачанные страны (коды, «IT»).
+    private(set) var installed: [String] = MapFiles.installed()
+    /// Какие страны сейчас качаются.
+    private(set) var downloading: Set<String> = []
+    /// Не скачалась: код → что случилось.
+    private(set) var downloadErrors: [String: String] = [:]
+    /// Список стран с GitHub (последний скачанный — с телефона, пока качается свежий).
+    private(set) var catalog: CountryCatalog? = MapFiles.savedCatalog()
+    private(set) var catalogError: String?
+    private(set) var isLoadingCatalog = false
+    /// В каких странах из списка твои поездки: код → сколько поездок.
+    private(set) var ridesByCountry: [String: Int] = [:]
+    @ObservationIgnored private var ridesByCountryKey = ""
+
     // Справочники, чтобы не перебирать тысячи областей на каждом шаге.
     private var byID: [Int64: Region] = [:]
     private var childrenByID: [Int64: [Region]] = [:]
-    @ObservationIgnored private var index: MapIndex?
-    @ObservationIgnored private var comuniShapes: [Region] = []
-    @ObservationIgnored private var hasComuniShapes = false              // области уже собраны с границами коммун
+    /// Номер страны → её код; код → общий файл.
+    private var codeByCountryID: [Int64: String] = [:]
+    private var indexes: [String: MapIndex] = [:]
+    @ObservationIgnored private var comuniShapes: [String: [Region]] = [:]
+    /// Для каких стран (и каких версий данных) собраны области и есть ли в них границы коммун.
+    @ObservationIgnored private var regionsKey = ""
     @ObservationIgnored private var visitsKey = ""
     @ObservationIgnored private var pendingOutlines: Set<Int64> = []      // контуры, которые сейчас готовятся
-    /// Части областей для Places уже посчитаны: у Италии это тысячи коммун, сортировать их на каждом кадре дорого.
+    /// Части областей для Places уже посчитаны: у страны это тысячи коммун, сортировать их на каждом кадре дорого.
     @ObservationIgnored private var partsCache: [String: [Region]] = [:]
     /// Рамки контуров для нажатий на карту — считаем один раз.
     @ObservationIgnored private var boxCache: [Int64: GeoBox] = [:]
@@ -74,17 +94,35 @@ import Observation
     /// Вся работа идёт одной задачей, которая живёт сама по себе:
     /// переключение режимов её не прерывает.
     @ObservationIgnored private var pipeline: Task<Void, Never>?
-    @ObservationIgnored private var pipelineIDs: [String] = []
+    @ObservationIgnored private var pipelineKey = ""
     @ObservationIgnored private var tracks: [Track] = []
     @ObservationIgnored private var cleanedUp = false
 
     // MARK: - Области
 
-    var country: Region? { regions.first { $0.level == 2 } }
+    /// Скачанные страны по алфавиту (обновляются вместе с областями).
+    private(set) var countries: [Region] = []
+
+    var hasCountries: Bool { !installed.isEmpty }
+
+    /// Поездки уже разложены по областям (для календаря и обзора). Без стран — нечего раскладывать.
+    var isCounted: Bool { !visitsKey.isEmpty }
 
     func area(_ id: Int64) -> Region? { byID[id] }
 
     func parent(of region: Region) -> Region? { region.parentID.flatMap { byID[$0] } }
+
+    /// Страна, в которой лежит область (у страны — она сама).
+    func country(of region: Region) -> Region? {
+        var current: Region? = region
+        while let area = current, area.level != 2 { current = parent(of: area) }
+        return current
+    }
+
+    /// Код страны области: «IT».
+    func countryCode(of region: Region) -> String? {
+        country(of: region).flatMap { codeByCountryID[$0.id] }
+    }
 
     /// Части области по алфавиту. Этот порядок задаёт и цвета на карте.
     func children(of region: Region) -> [Region] { childrenByID[region.id] ?? [] }
@@ -109,26 +147,71 @@ import Observation
         return current
     }
 
+    /// Куда смотреть камере: на область, на основную часть страны (без заморских земель),
+    /// на все страны сразу (nil — список стран).
+    func cameraBox(for focus: Region?) -> GeoBox? {
+        guard let focus else {
+            return countries.compactMap { cameraBox(for: $0) }.reduce(GeoBox?.none) { $0?.union($1) ?? $1 }
+        }
+        if focus.level == 2, let code = codeByCountryID[focus.id], let box = indexes[code]?.cameraBox {
+            return box.padded(fraction: 0.05, meters: 0)
+        }
+        return shaped(focus)?.box
+    }
+
+    // MARK: - Названия
+
+    /// Как называются области этого уровня в стране области: «Region», «Departments», «Municipality».
+    func levelName(_ level: Int, in region: Region, plural: Bool) -> String {
+        if level == 8 { return plural ? "Municipalities" : "Municipality" }
+        if level == 2 { return plural ? "Countries" : "Country" }
+        let names = countryCode(of: region).flatMap { indexes[$0]?.levelNames } ?? []
+        if let name = names.first(where: { $0.level == level }) { return plural ? name.many : name.one }
+        switch level {
+        case 4: return plural ? "Regions" : "Region"
+        default: return plural ? "Provinces" : "Province"
+        }
+    }
+
+    /// Название области в Places: провинции Италии — «Province of Bologna», чтобы не путать с коммуной.
+    func displayName(_ region: Region) -> String {
+        guard region.level == 6, let code = countryCode(of: region),
+              let name = indexes[code]?.levelNames.first(where: { $0.level == 6 }), name.prefix == true else {
+            return region.name
+        }
+        return "\(name.one) of \(region.name)"
+    }
+
     // MARK: - Places
 
-    var placeFocus: Region? { placeFocusID.flatMap { byID[$0] } ?? country }
+    /// Что открыто в Places; nil — список твоих стран.
+    var placeFocus: Region? { placeFocusID.flatMap { byID[$0] } }
 
-    func setPlaceFocus(_ region: Region) {
-        placeFocusID = region.id
-        UserDefaults.standard.set(Int(region.id), forKey: "placeFocusID")
+    func setPlaceFocus(_ region: Region?) {
+        placeFocusID = region?.id
+        if let region {
+            UserDefaults.standard.set(Int(region.id), forKey: "placeFocusID")
+        } else {
+            UserDefaults.standard.removeObject(forKey: "placeFocusID")
+        }
     }
 
     /// Какие группировки можно выбрать у области. У провинции и у региона без провинций
-    /// (Валле-д'Аоста) выбора нет — там сразу коммуны.
+    /// (Валле-д'Аоста) выбора нет — там сразу коммуны. У страны без провинций (Нидерланды) —
+    /// регионы или коммуны, у страны без регионов (Словения) — сразу коммуны.
     func groupingOptions(of region: Region) -> [PlaceGrouping] {
         switch region.level {
-        case 2: return [.regions, .provinces, .comuni]
+        case 2:
+            let hasRegions = children(of: region).contains { $0.level == 4 }
+            let hasProvinces = !provinces(in: region).filter { $0.level == 6 }.isEmpty
+            let options: [PlaceGrouping] = (hasRegions ? [.regions] : []) + (hasProvinces ? [.provinces] : []) + [.comuni]
+            return options.count > 1 ? options : []
         case 4: return children(of: region).contains { $0.level == 6 } ? [.provinces, .comuni] : []
         default: return []
         }
     }
 
-    /// Выбранная группировка (по умолчанию — первая: регионы у Италии, провинции у региона).
+    /// Выбранная группировка (по умолчанию — первая: регионы у страны, провинции у региона).
     func grouping(of region: Region) -> PlaceGrouping? {
         let options = groupingOptions(of: region)
         if let saved = placeGroupings[String(region.level)].flatMap(PlaceGrouping.init(rawValue:)),
@@ -143,8 +226,9 @@ import Observation
         UserDefaults.standard.set(placeGroupings, forKey: "placeGrouping")
     }
 
-    /// Части области в Places — по выбранной группировке.
-    func placeParts(of region: Region) -> [Region] {
+    /// Части области в Places — по выбранной группировке. nil — твои страны.
+    func placeParts(of region: Region?) -> [Region] {
+        guard let region else { return countries }
         let chosen = grouping(of: region)
         let key = "\(region.id)-\(chosen?.rawValue ?? "")"
         if let cached = partsCache[key] { return cached }
@@ -163,11 +247,12 @@ import Observation
         return parts
     }
 
-    /// Что рисовать на карте в Places. Коммуны всей Италии — только посещённые:
-    /// 8 тысяч границ разом карта не потянет, да и смотреть на них незачем.
-    func placeMapParts(of region: Region) -> [Region] {
+    /// Что рисовать на карте в Places. Коммуны всей страны (и больших регионов Франции, где их по 5 тысяч) —
+    /// только посещённые: тысячи границ разом карта не потянет, да и смотреть на них незачем.
+    /// Ломбардия (1 500 коммун) рисуется целиком, как раньше.
+    func placeMapParts(of region: Region?) -> [Region] {
         let parts = placeParts(of: region)
-        if region.level == 2 && grouping(of: region) == .comuni {
+        if let region, parts.first?.level == 8, parts.count > (region.level == 2 ? 500 : 2000) {
             return parts.filter { rides(in: $0) > 0 }
         }
         return parts
@@ -182,7 +267,10 @@ import Observation
             return stats[region.id]
         case .provinces:
             guard region.level <= 4 else { return nil }
+            // Регион без провинций (Валле-д'Аоста) считается за провинцию, но если провинций нет
+            // во всей стране (Нидерланды), то и строки про них нет.
             parts = provinces(in: region)
+            guard parts.contains(where: { $0.level == 6 }) else { return nil }
         case .regions:
             guard region.level == 2 else { return nil }
             parts = children(of: region).filter { $0.level == 4 }
@@ -191,10 +279,19 @@ import Observation
         return PlaceStats(visited: parts.filter { rides(in: $0) > 0 }.count, total: parts.count)
     }
 
+    /// Сколько поездок прошло хоть по одной из твоих стран.
+    var ridesInCountries: Int { rideVisits.values.filter { !$0.isEmpty }.count }
+
+    /// Сколько посещено коммун во всех твоих странах и в скольких странах ты был.
+    var worldStats: (municipalities: Int, countries: Int) {
+        let list = countries
+        return (list.reduce(0) { $0 + (stats[$1.id]?.visited ?? 0) }, list.filter { rides(in: $0) > 0 }.count)
+    }
+
     /// Провинции внутри области. У региона без провинций (Валле-д'Аоста) вместо них — сам регион.
     private func provinces(in region: Region) -> [Region] {
         if region.level == 4 { return children(of: region).filter { $0.level == 6 } }
-        var result: [Region] = []
+        var result = children(of: region).filter { $0.level == 6 }     // у страны без регионов
         for part in children(of: region) where part.level == 4 {
             let inside = children(of: part).filter { $0.level == 6 }
             result += inside.isEmpty ? [part] : inside
@@ -263,21 +360,84 @@ import Observation
         return box
     }
 
+    // MARK: - Скачать и удалить страну
+
+    /// Свежий список стран с GitHub. Не вышло — остаётся сохранённый.
+    func loadCatalog() async {
+        guard !isLoadingCatalog else { return }
+        isLoadingCatalog = true
+        do {
+            catalog = try await MapFiles.downloadCatalog()
+            catalogError = nil
+        } catch {
+            catalogError = "Couldn't load the list of countries. \(error.localizedDescription)"
+        }
+        isLoadingCatalog = false
+    }
+
+    /// В каких странах списка твои поездки — для порядка в списке стран.
+    func countRidesByCountry(tracks: [Track]) async {
+        guard let countries = catalog?.countries else { return }
+        let key = "\(tracks.map(\.id).joined(separator: ","))|\(catalog?.date ?? "")"
+        guard key != ridesByCountryKey else { return }
+        ridesByCountryKey = key
+        ridesByCountry = await Task.detached { CountryRides.count(tracks: tracks, countries: countries) }.value
+    }
+
+    /// Дата данных скачанной страны (для «есть обновление»).
+    func dataDate(of code: String) -> String? { indexes[code]?.date }
+
+    /// Скачать страну (или обновить уже скачанную) и сразу посчитать поездки по ней.
+    func download(_ code: String) {
+        guard !downloading.contains(code) else { return }
+        downloading.insert(code)
+        downloadErrors[code] = nil
+        Task {
+            do {
+                let index = try await MapFiles.install(code)
+                // Обновили страну — её старые контуры на карте больше не годятся.
+                let old = Set(indexes[code]?.areas.map(\.id) ?? [])
+                outlines = outlines.filter { !old.contains($0.key) }
+                indexes[code] = index
+                comuniShapes[code] = nil
+                regionsKey = ""
+                installed = MapFiles.installed()
+            } catch {
+                downloadErrors[code] = error.localizedDescription
+            }
+            downloading.remove(code)
+            restart()
+        }
+    }
+
+    /// Удалить страну с телефона. Открыта область в ней — Places возвращается к списку стран.
+    func delete(_ code: String) {
+        if let focus = placeFocus, countryCode(of: focus) == code { setPlaceFocus(nil) }
+        MapFiles.remove(code)
+        VisitsFile.remove(country: code)
+        indexes[code] = nil
+        comuniShapes[code] = nil
+        regionsKey = ""
+        installed = MapFiles.installed()
+        restart()
+    }
+
     // MARK: - Подсчёт
 
     /// Запустить работу для этих поездок.
-    /// Если для тех же поездок уже идёт или закончено — ничего не делает.
+    /// Если для тех же поездок и тех же стран уже идёт или закончено — ничего не делает.
     /// Поездку узнаём по visitKey: после восстановления пропуска он другой, и поездка пересчитается.
     func start(tracks: [Track]) {
         let ids = tracks.map(\.visitKey).sorted()
-        if pipeline != nil, ids == pipelineIDs { return }
+        let key = ids.joined(separator: ",") + "|" + installed.joined(separator: ",")
+        if pipeline != nil, key == pipelineKey { return }
         pipeline?.cancel()
         self.tracks = tracks
-        pipelineIDs = ids
+        pipelineKey = key
         pipeline = Task { await run(tracks: tracks, ids: ids) }
     }
 
-    /// Начать заново с теми же поездками: по кнопке «Try again».
+    /// Начать заново с теми же поездками: по кнопке «Try again», после скачивания или удаления страны.
     func restart() {
         pipeline?.cancel()
         pipeline = nil
@@ -286,54 +446,66 @@ import Observation
 
     private func run(tracks: [Track], ids: [String]) async {
         let started = Date()
+        let codes = installed
 
-        // 1. Общий файл страны: с телефона, а в первый раз — с GitHub.
-        if index == nil {
+        // 0. Стран нет — нечего показывать и считать.
+        // (Проверки «если не пусто» — чтобы зря не перерисовывать Places при каждой новой поездке.)
+        guard !codes.isEmpty else {
+            if !indexes.isEmpty { indexes = [:] }
+            comuniShapes = [:]
+            if !regions.isEmpty {
+                setRegions([], codes: [:])
+                outlines = [:]
+                visits = [:]
+                rideVisits = [:]
+                stats = [:]
+            }
+            regionsKey = "none"
+            visitsKey = ""
+            if status != .ready { status = .ready }
+            return
+        }
+
+        // 1. Общие файлы стран — с телефона.
+        for code in indexes.keys where !codes.contains(code) { indexes[code] = nil }
+        for code in comuniShapes.keys where !codes.contains(code) { comuniShapes[code] = nil }
+        for code in codes where indexes[code] == nil {
             status = .loading
-            do {
-                let loaded = try await loadIndex()
-                guard loaded.comuniFile != nil else { throw MapError.outdated }
-                index = loaded
-            } catch {
+            guard let index = await Task.detached(operation: { MapFiles.loadIndex(code) }).value else {
                 guard !Task.isCancelled else { return }
-                status = .failed("Couldn't download the map of Italy. \(error.localizedDescription)")
-                pipeline = nil
+                status = .failed("The map of \(countryName(code)) is damaged. Delete it in Countries and download it again.")
                 return
             }
-        }
-        guard let index = self.index else { return }
-
-        // 2. Сразу — список областей (контуры есть у страны, регионов и провинций) и посещённые
-        //    из файла, если все поездки там уже посчитаны. Places готов, пока грузятся границы коммун.
-        if regions.isEmpty {
-            let quick = index.areas.map(\.region)
-            let shapes = await Task.detached { AreaOutline.outlines(for: quick) }.value
             guard !Task.isCancelled else { return }
-            setRegions(quick)
-            outlines = shapes
+            indexes[code] = index
+        }
+        let dates = codes.map { "\($0):\(indexes[$0]?.date ?? "")" }.joined(separator: ",")
+
+        // 2. Сразу — список областей (контуры есть у стран, регионов и провинций) и посещённые
+        //    из файлов, если все поездки там уже посчитаны. Places готов, пока грузятся границы коммун.
+        if !regionsKey.hasPrefix(dates) {
+            await buildRegions(codes: codes, key: dates + "|quick")
+            guard !Task.isCancelled else { return }
             await countVisits(tracks: tracks, ids: ids, allowCounting: false)
             guard !Task.isCancelled else { return }
-            if !visitsKey.isEmpty { status = .ready }
+            if isCounted { status = .ready }
         }
 
-        // 3. Границы всех коммун (тяжелее), все области с контурами и поездки по ним.
-        if comuniShapes.isEmpty {
-            do {
-                guard let comuniFile = index.comuniFile else { throw MapError.outdated }
-                if !MapFiles.has(comuniFile) {
-                    status = .loading
-                    try await MapFiles.download(comuniFile)
-                }
-                comuniShapes = await Task.detached { MapLoader.comuni(file: comuniFile) }.value ?? []
-            } catch {
-                guard !Task.isCancelled else { return }
-                status = .failed("Couldn't download the map of Italy. \(error.localizedDescription)")
-                pipeline = nil
+        // 3. Границы коммун (тяжелее), все области с контурами и поездки по ним.
+        for code in codes where comuniShapes[code] == nil {
+            let file = indexes[code]?.comuniFile ?? MapFiles.comuniName(code)
+            let shapes = await Task.detached { MapLoader.comuni(file: file) }.value
+            guard !Task.isCancelled else { return }
+            guard let shapes else {
+                status = .failed("The map of \(countryName(code)) is damaged. Delete it in Countries and download it again.")
                 return
             }
+            comuniShapes[code] = shapes
         }
-        await buildRegions(index: index)
-        guard !Task.isCancelled else { return }
+        if regionsKey != dates + "|full" {
+            await buildRegions(codes: codes, key: dates + "|full")
+            guard !Task.isCancelled else { return }
+        }
         await countVisits(tracks: tracks, ids: ids)
         guard !Task.isCancelled else { return }
         status = .ready
@@ -341,73 +513,85 @@ import Observation
         // 4. Один раз за запуск — уборка того, что осталось от прежних версий.
         if !cleanedUp {
             cleanedUp = true
-            var keep: Set<String> = [MapFiles.indexName]
-            if let comuniFile = index.comuniFile { keep.insert(comuniFile) }
+            var keep: Set<String> = []
+            for code in codes + Array(downloading) {
+                keep.insert(MapFiles.indexName(code))
+                keep.insert(MapFiles.comuniName(code))
+            }
             await Task.detached { AreaStore.removeLeftovers(keepMaps: keep) }.value
-            UserDefaults.standard.removeObject(forKey: "myCities")
-            UserDefaults.standard.removeObject(forKey: "citiesInitialized")
         }
 
-        print("Areas: ready in \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
+        print("Areas: \(codes.joined(separator: " ")) ready in \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
     }
 
-    /// Общий файл: сохранённый, если он нового формата (с файлом коммун), иначе свежий с GitHub.
-    private func loadIndex() async throws -> MapIndex {
-        if let saved = await Task.detached(operation: { MapFiles.loadIndex() }).value, saved.comuniFile != nil {
-            return saved
-        }
-        let data = try await MapFiles.downloadIndex()
-        return try await Task.detached { try JSONDecoder().decode(MapIndex.self, from: data) }.value
+    /// Название страны по коду: из списка стран или по-английски из системы.
+    private func countryName(_ code: String) -> String {
+        catalog?.countries.first { $0.code == code }?.name
+            ?? Locale(identifier: "en").localizedString(forRegionCode: code) ?? code
     }
 
-    /// Все области с границами коммун. Собираются один раз, когда загрузились границы коммун.
-    private func buildRegions(index: MapIndex) async {
-        guard !hasComuniShapes else { return }
-        let comuni = comuniShapes
-        let all = await Task.detached { MapLoader.regions(index: index, comuni: comuni) }.value
+    /// Все области всех стран: у кого загружены границы коммун — с ними.
+    /// Контуры стран, регионов и провинций готовятся сразу, коммун — когда их покажут.
+    private func buildRegions(codes: [String], key: String) async {
+        let parts = codes.compactMap { code in indexes[code].map { (code, $0, comuniShapes[code] ?? []) } }
+        let (all, countryCodes) = await Task.detached { () -> ([Region], [Int64: String]) in
+            var all: [Region] = []
+            var countryCodes: [Int64: String] = [:]
+            for (code, index, comuni) in parts {
+                let list = MapLoader.regions(index: index, comuni: comuni)
+                if let country = list.first(where: { $0.level == 2 }) { countryCodes[country.id] = code }
+                all += list
+            }
+            return (all, countryCodes)
+        }.value
         guard !Task.isCancelled else { return }
-        // Страна, регионы и провинции готовы с шага 2; контуры коммун подготовятся, когда их покажут.
-        var kept = outlines
+        let ids = Set(all.map(\.id))
+        var kept = outlines.filter { ids.contains($0.key) }      // контуры удалённых стран — долой
         let top = all.filter { $0.level <= 6 && kept[$0.id] == nil }
         if !top.isEmpty {
             let made = await Task.detached { AreaOutline.outlines(for: top) }.value
             guard !Task.isCancelled else { return }
             kept.merge(made) { $1 }
         }
-        setRegions(all)
+        setRegions(all, codes: countryCodes)
         outlines = kept
-        hasComuniShapes = true
+        regionsKey = key
     }
 
     /// Поездки по областям и посещённые коммуны.
-    /// Через какие коммуны (и области выше) прошла каждая поездка — хранится в файле:
+    /// Через какие коммуны (и области выше) прошла каждая поездка — хранится в файле у каждой страны:
     /// считаем только новые поездки, удалённые просто выпадают.
-    /// allowCounting = false — только взять готовое из файла, ничего не считать
+    /// allowCounting = false — только взять готовое из файлов, ничего не считать
     /// (при запуске, пока границы коммун ещё не загружены).
     private func countVisits(tracks: [Track], ids: [String], allowCounting: Bool = true) async {
-        guard let index else { return }
-        let key = "\(ids.joined(separator: ","))|\(index.date)"
+        let codes = installed.filter { indexes[$0] != nil }
+        let key = "\(ids.joined(separator: ","))|" + codes.map { "\($0):\(indexes[$0]?.date ?? "")" }.joined(separator: ",")
         guard key != visitsKey else { return }
 
-        let version = index.date
         let wanted = Set(ids)
-        let saved = await Task.detached { VisitsFile.load(dataVersion: version) }.value
-        var perRide = saved.filter { wanted.contains($0.key) }
-        let missing = tracks.filter { perRide[$0.visitKey] == nil }
-        if !missing.isEmpty {
-            guard allowCounting, !comuniShapes.isEmpty else { return }
-            status = .counting
-            let comuni = comuniShapes
-            let found = await Task.detached { () -> [String: [Int64]] in
-                let base = MapLoader.regions(index: index, comuni: comuni).filter { $0.level <= 8 }
-                return RegionVisits.perTrack(tracks: missing, regions: base)
-            }.value
-            guard !Task.isCancelled else { return }
-            perRide.merge(found) { $1 }
-        }
-        if perRide.count != saved.count || !missing.isEmpty {
-            let file = VisitsFile(dataVersion: version, rides: perRide)
-            await Task.detached { file.save() }.value
+        var perRide: [String: [Int64]] = [:]
+        for id in ids { perRide[id] = [] }
+        for code in codes {
+            guard let index = indexes[code] else { continue }
+            let version = index.date
+            let saved = await Task.detached { VisitsFile.load(country: code, dataVersion: version) }.value
+            var rides = saved.filter { wanted.contains($0.key) }
+            let missing = tracks.filter { rides[$0.visitKey] == nil }
+            if !missing.isEmpty {
+                guard allowCounting, let comuni = comuniShapes[code] else { return }
+                status = .counting
+                let found = await Task.detached { () -> [String: [Int64]] in
+                    let base = MapLoader.regions(index: index, comuni: comuni)
+                    return RegionVisits.perTrack(tracks: missing, regions: base)
+                }.value
+                guard !Task.isCancelled else { return }
+                rides.merge(found) { $1 }
+            }
+            if rides.count != saved.count || !missing.isEmpty {
+                let file = VisitsFile(dataVersion: version, rides: rides)
+                await Task.detached { file.save(country: code) }.value
+            }
+            for (ride, list) in rides { perRide[ride, default: []] += list }
         }
 
         var counted: [Int64: Int] = [:]
@@ -432,11 +616,12 @@ import Observation
     }
 
     /// Запоминаем области и строим справочники.
-    private func setRegions(_ all: [Region]) {
+    private func setRegions(_ all: [Region], codes: [Int64: String]) {
         regions = all
         regionsVersion += 1
         boxCache = [:]
         partsCache = [:]
+        codeByCountryID = codes
         byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var children: [Int64: [Region]] = [:]
         for area in all {
@@ -446,19 +631,26 @@ import Observation
             children[key]?.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         }
         childrenByID = children
+        countries = all.filter { $0.level == 2 }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        // Открытой области больше нет (страну удалили) — Places возвращается к списку стран.
+        if let id = placeFocusID, byID[id] == nil, !all.isEmpty || installed.isEmpty { setPlaceFocus(nil) }
     }
 
-    /// Уборка после прежних версий: файлы провинций (их качали для Cities) и посчитанные
-    /// проценты улиц, привязка поездок к улицам и тепловая карта — всё это больше не нужно.
+    /// Уборка после прежних версий: файлы провинций (их качали для Cities), один общий файл
+    /// посещённых коммун (теперь у каждой страны свой) и посчитанные проценты улиц,
+    /// привязка поездок к улицам и тепловая карта — всё это больше не нужно.
     nonisolated private static func removeLeftovers(keepMaps: Set<String>) {
         MapFiles.removeAll(except: keepMaps)
         let folder = URL.documentsDirectory.appending(path: "Areas", directoryHint: .isDirectory)
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
         for file in files {
             let name = file.lastPathComponent
-            if name == "coverage.json" || name.hasPrefix("covered-") || name.hasPrefix("matched-") {
+            if name == "coverage.json" || name == "visits.json" || name.hasPrefix("covered-") || name.hasPrefix("matched-") {
                 try? FileManager.default.removeItem(at: file)
             }
         }
+        UserDefaults.standard.removeObject(forKey: "myCities")
+        UserDefaults.standard.removeObject(forKey: "citiesInitialized")
     }
 }

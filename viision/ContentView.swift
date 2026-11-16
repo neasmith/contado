@@ -203,8 +203,8 @@ struct ContentView: View {
         }
         .environment(store)
         .environment(areas)
-        // Настройки открываются поверх панели: два окна снизу сразу показать нельзя.
-        .sheet(isPresented: $showSettings) {
+        // Настройки — на весь экран, без полоски карты сверху (два окна снизу сразу показать нельзя).
+        .fullScreenCover(isPresented: $showSettings) {
             SettingsSheet()
                 .environment(store)
         }
@@ -240,15 +240,16 @@ struct ContentView: View {
         select(track)
     }
 
-    /// Выбранная область на карте: в Places — открытая область.
+    /// Выбранная область на карте: в Places — открытая область (в списке стран — никакой).
     private var mapFocus: Region? {
         mode == .places ? areas.placeFocus : nil
     }
 
-    /// Части на карте: в Places — части открытой области по выбранной группировке.
+    /// Части на карте: в Places — части открытой области по выбранной группировке,
+    /// в списке стран — сами страны.
     private var mapChildren: [Region] {
-        guard mode == .places, let focus = areas.placeFocus else { return [] }
-        return areas.placeMapParts(of: focus)
+        guard mode == .places else { return [] }
+        return areas.placeMapParts(of: areas.placeFocus)
     }
 
     /// Области на карте сейчас: выбранная и её части.
@@ -304,7 +305,12 @@ struct ContentView: View {
         case .activities, .calendar:
             camera = overviewCamera
         case .places:
-            if let area = areas.placeFocus, let target = areas.shaped(area) { show(target.box) }
+            // Страна — без заморских земель; список стран — все твои страны; стран нет — где катаешься.
+            if let box = areas.cameraBox(for: areas.placeFocus) {
+                show(box)
+            } else {
+                camera = .home
+            }
         }
     }
 
@@ -367,8 +373,7 @@ struct ContentView: View {
                 panelHeight = .medium
             }
         case .places:
-            guard let focus = areas.placeFocus else { return }
-            let parts = areas.placeMapParts(of: focus)
+            let parts = areas.placeMapParts(of: areas.placeFocus)
             if let part = areas.area(at: latitude, longitude, among: parts) {
                 areas.setPlaceFocus(part)
             }

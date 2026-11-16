@@ -157,58 +157,56 @@ nonisolated enum RegionVisits {
     /// Через какие области прошла каждая поездка: признак поездки (visitKey) → номера областей
     /// (у поездки без велосипеда и пешком — пустой список, но она всё равно в ответе).
     /// Считаем куски на велосипеде и пешком и восстановленные пропуски.
-    /// Областей тысячи, поэтому: 1) берём только те, чья рамка задевает рамку поездок;
-    /// 2) раскладываем их по клеткам 0,1° × 0,1° — для точки трека проверяем только области своей клетки.
+    /// Областей тысячи, поэтому точки поездок раскладываем по клеткам 0,1° × 0,1°:
+    /// 1) берём только области, чья рамка задевает клетку с точками (у Франции 35 тысяч коммун,
+    ///    а поездки — в нескольких из них); 2) для точки проверяем только области своей клетки.
     static func perTrack(tracks: [Track], regions: [Region]) -> [String: [Int64]] {
-        // Рамка всех точек, которые считаем.
-        var minLat = 90.0, maxLat = -90.0, minLon = 180.0, maxLon = -180.0
-        for track in tracks {
-            for point in countedPoints(of: track) {
-                minLat = min(minLat, point.latitude)
-                maxLat = max(maxLat, point.latitude)
-                minLon = min(minLon, point.longitude)
-                maxLon = max(maxLon, point.longitude)
-            }
-        }
-        var result: [String: [Int64]] = [:]
-        for track in tracks { result[track.visitKey] = [] }
-        guard minLat <= maxLat else { return result }
-
-        // Только области, которые могут задеть поездки.
-        var shaped: [Region] = []
-        for region in regions where region.hasShape {
-            var rLat0 = 90.0, rLat1 = -90.0, rLon0 = 180.0, rLon1 = -180.0
-            for ring in region.rings {
-                for p in ring {
-                    rLat0 = min(rLat0, p.latitude)
-                    rLat1 = max(rLat1, p.latitude)
-                    rLon0 = min(rLon0, p.longitude)
-                    rLon1 = max(rLon1, p.longitude)
-                }
-            }
-            if rLat1 >= minLat && rLat0 <= maxLat && rLon1 >= minLon && rLon0 <= maxLon {
-                shaped.append(region)
-            }
-        }
-        let shapes = shaped.map { RegionShape(rings: $0.rings) }
-
         let cell = 0.1
         func key(_ row: Int, _ column: Int) -> Int64 { Int64(row) << 32 | Int64(UInt32(bitPattern: Int32(column))) }
+        func row(_ latitude: Double) -> Int { Int((latitude / cell).rounded(.down)) }
+        func column(_ longitude: Double) -> Int { Int((longitude / cell).rounded(.down)) }
+
+        var result: [String: [Int64]] = [:]
+        var points: [String: [GeoPoint]] = [:]
+        var used = Set<Int64>()                 // клетки, где есть точки поездок
+        for track in tracks {
+            let counted = countedPoints(of: track)
+            result[track.visitKey] = []
+            points[track.visitKey] = counted
+            for point in counted { used.insert(key(row(point.latitude), column(point.longitude))) }
+        }
+        guard !used.isEmpty else { return result }
+        // Рамка всех клеток с точками — чтобы не перебирать клетки огромных областей (страны) зря.
+        let rows = used.map { Int($0 >> 32) }
+        let columns = used.map { Int(Int32(truncatingIfNeeded: $0)) }
+        let lowRow = rows.min() ?? 0, highRow = rows.max() ?? 0
+        let lowColumn = columns.min() ?? 0, highColumn = columns.max() ?? 0
+
+        // Только области, которые задевают клетки с точками.
+        var shaped: [Region] = []
+        var shapes: [RegionShape] = []
         var grid: [Int64: [Int]] = [:]
-        for (index, shape) in shapes.enumerated() {
-            for row in Int((shape.minLat / cell).rounded(.down))...Int((shape.maxLat / cell).rounded(.down)) {
-                for column in Int((shape.minLon / cell).rounded(.down))...Int((shape.maxLon / cell).rounded(.down)) {
-                    grid[key(row, column), default: []].append(index)
-                }
+        for region in regions where region.hasShape {
+            guard let box = GeoBox(around: region.rings.joined()) else { continue }
+            let firstRow = max(row(box.minLatitude), lowRow), lastRow = min(row(box.maxLatitude), highRow)
+            let firstColumn = max(column(box.minLongitude), lowColumn)
+            let lastColumn = min(column(box.maxLongitude), highColumn)
+            guard firstRow <= lastRow, firstColumn <= lastColumn else { continue }
+            var cells: [Int64] = []
+            for r in firstRow...lastRow {
+                for c in firstColumn...lastColumn where used.contains(key(r, c)) { cells.append(key(r, c)) }
             }
+            guard !cells.isEmpty else { continue }
+            let index = shaped.count
+            shaped.append(region)
+            shapes.append(RegionShape(rings: region.rings))
+            for cellKey in cells { grid[cellKey, default: []].append(index) }
         }
 
         for track in tracks {
             var visited = Set<Int>()   // индексы областей, где поездка уже была
-            for point in countedPoints(of: track) {
-                let row = Int((point.latitude / cell).rounded(.down))
-                let column = Int((point.longitude / cell).rounded(.down))
-                for index in grid[key(row, column)] ?? [] where !visited.contains(index) {
+            for point in points[track.visitKey] ?? [] {
+                for index in grid[key(row(point.latitude), column(point.longitude))] ?? [] where !visited.contains(index) {
                     if shapes[index].contains(latitude: point.latitude, longitude: point.longitude) {
                         visited.insert(index)
                     }
@@ -234,26 +232,61 @@ nonisolated enum RegionVisits {
     }
 }
 
-/// Через какие коммуны и области выше прошла каждая поездка: Documents/Areas/visits.json.
-/// Считается один раз на поездку; заново — только когда обновились данные карты.
+/// Через какие коммуны и области выше прошла каждая поездка — отдельный файл на каждую страну:
+/// Documents/Areas/visits-it.json. Считается один раз на поездку; заново — только когда
+/// обновились данные этой страны. Скачал новую страну — считаются поездки только по ней.
 nonisolated struct VisitsFile: Codable, Sendable {
     var dataVersion: String
     var rides: [String: [Int64]]
 
-    static var url: URL { URL.documentsDirectory.appending(path: "Areas/visits.json") }
+    static func url(_ code: String) -> URL {
+        URL.documentsDirectory.appending(path: "Areas/visits-\(code.lowercased()).json")
+    }
 
     /// Сохранённые поездки, если файл для этих же данных карты.
-    static func load(dataVersion: String) -> [String: [Int64]] {
-        guard let data = try? Data(contentsOf: url),
+    static func load(country code: String, dataVersion: String) -> [String: [Int64]] {
+        // Прежние версии считали одну Италию в общем visits.json — он и становится файлом Италии,
+        // чтобы не пересчитывать все поездки заново.
+        let legacy = URL.documentsDirectory.appending(path: "Areas/visits.json")
+        if code == "IT", !FileManager.default.fileExists(atPath: url(code).path(percentEncoded: false)) {
+            try? FileManager.default.copyItem(at: legacy, to: url(code))
+        }
+        guard let data = try? Data(contentsOf: url(code)),
               let file = try? JSONDecoder().decode(VisitsFile.self, from: data),
               file.dataVersion == dataVersion else { return [:] }
         return file.rides
     }
 
-    func save() {
-        try? FileManager.default.createDirectory(at: Self.url.deletingLastPathComponent(),
-                                                 withIntermediateDirectories: true)
-        try? JSONEncoder().encode(self).write(to: Self.url, options: .atomic)
+    func save(country code: String) {
+        let url = Self.url(code)
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(self).write(to: url, options: .atomic)
+    }
+
+    static func remove(country code: String) {
+        try? FileManager.default.removeItem(at: url(code))
+    }
+}
+
+/// В каких странах из списка есть твои поездки — по грубым контурам стран из catalog.json.
+/// Чтобы в списке стран первыми были те, где ты катаешься.
+nonisolated enum CountryRides {
+    static func count(tracks: [Track], countries: [CatalogCountry]) -> [String: Int] {
+        let shapes = countries.map { (code: $0.code, shape: RegionShape(rings: Rings.decode($0.outline))) }
+        var result: [String: Int] = [:]
+        for track in tracks {
+            var found = Set<String>()
+            // Каждая 20-я точка: страну это не пропустит, а считать в 20 раз быстрее.
+            for k in stride(from: 0, to: track.points.count, by: 20) {
+                let point = track.points[k]
+                for item in shapes where !found.contains(item.code)
+                    && item.shape.contains(latitude: point.latitude, longitude: point.longitude) {
+                    found.insert(item.code)
+                }
+            }
+            for code in found { result[code, default: 0] += 1 }
+        }
+        return result
     }
 }
 
