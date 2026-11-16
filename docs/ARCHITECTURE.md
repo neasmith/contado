@@ -13,7 +13,7 @@
 | Источник карты | OpenStreetMap через Geofabrik (`<страна>-latest.osm.pbf`) | только административные границы |
 | Источник поездок | Komoot (синхронизация) и файлы GPX из Komoot / Strava | Komoot — через его внутренний API (api.komoot.de), как komootgpx; файлы — через «Файлы» |
 | Карта на экране | MapLibre Native (пакет `maplibre-gl-native-distribution` 6.31) | подложка — стиль Liberty от OpenFreeMap: бесплатно, без ключа. Поверх — две поправки (`BaseMapFixes`): дома под дорогами, паромы с приближения региона |
-| Названия городов | геокодер Apple (MKReverseGeocodingRequest) | автоназвания поездок |
+| Названия поездок | свои границы коммун из скачанных стран (`PlaceFinder`) | без интернета и без Apple; поездка в нескачанной стране — «Ride on 12 May», пока страну не скачают |
 | Маршруты для пропусков | сервер FOSSGIS `routing.openstreetmap.de` (OSRM, данные OpenStreetMap) | бесплатно, без ключа; правило — не чаще запроса в секунду, подпись «© OpenStreetMap» и ссылка «Fix the map». На сервер уходят только концы пропуска и поставленные точки, только по нажатию «Restore» |
 | Заметки | проект Claude «Exploring the city phone app» → `claude/engine-notes.md` | правила анализа, эталонные цифры, решения, план |
 
@@ -43,7 +43,7 @@ OpenStreetMap ─▶ Geofabrik ─▶ GitHub Actions: osmium tags-filter + build
 |---|---|---|
 | `Tracks/*.gpx` | копии импортированных поездок — первоисточник | импорт |
 | `Library/Caches/Tracks/*.vtrk` | быстрые двоичные копии поездок (точки, название, вид спорта); устаревают, если GPX поменялся; iOS может их стереть — тогда создадутся заново | приложение |
-| `names.json` | названия поездок (авто и свои) | приложение |
+| `names.json` | названия поездок (авто и свои; `version` 2 — авто по своим границам, прежние от Apple стёрты) | приложение |
 | `komoot.json` | какие поездки Komoot уже забраны и когда была синхронизация | приложение |
 | `Maps/<код>-index.json` | общий файл скачанной страны (`it-index.json`) | GitHub, 0,1–3 МБ |
 | `Maps/<код>-comuni.vpkg` | упрощённые границы всех коммун страны (для Places) | GitHub, 0,1–12 МБ |
@@ -94,7 +94,7 @@ OpenStreetMap ─▶ Geofabrik ─▶ GitHub Actions: osmium tags-filter + build
 | `TrackCache.swift` | быстрые копии поездок (VTRK), чтобы не разбирать GPX при каждом запуске |
 | `Settings.swift` | настройки (шестерёнка наверху): Komoot (`KomootPage`), карта (паромы, тени рельефа), «о приложении» (`AboutPage`: кто сделал, что уходит с телефона, авторы данных) |
 | `KomootSync.swift` | вход в Komoot (ключ — в Keychain), список записанных поездок, сборка GPX из точек |
-| `TrackNames.swift` | автоназвания и переименование |
+| `TrackNames.swift` | автоназвания по коммунам (`PlaceFinder`, `AutoNamer`), временные названия по дате, переименование |
 | `Track+Map.swift` | рамки для камеры (`GeoBox`), цвета и толщина линий поездок |
 | `ActivitiesPanel.swift`, `TrackDetails.swift` | режим Activities: список и подробности поездки |
 | `GapRestore.swift` | восстановленные пропуски (`RestoredGap`, файл `restored.json`), запрос пути у OSRM (`GapRouter`) |
@@ -115,12 +115,12 @@ OpenStreetMap ─▶ Geofabrik ─▶ GitHub Actions: osmium tags-filter + build
 
 Engine (всё без экранов) помечено `nonisolated` и работает в фоне.
 MapLibre — только в `MapLibreView`. Слои создаются один раз, когда загрузилась подложка; дальше меняются только их данные
-и цвета (по коротким ключам, тысячи точек не сравниваются). MapKit остался только в `TrackNames` — для геокодера Apple.
+и цвета (по коротким ключам, тысячи точек не сравниваются). MapKit не используется совсем.
 
 Маршруты и места Apple (MapKit) для того, что рисуется на нашей карте или хранится, не годятся:
 по условиям Apple (Developer Program License Agreement, Attachment 6, §2.4–2.5) их данные можно показывать
 только на карте Apple и нельзя хранить дольше, чем нужно для показа. Поэтому пропуски — через OSRM на данных OSM.
-Под тот же вопрос попадают автоназвания поездок (геокодер Apple) и названия остановок — решить до App Store.
+Поэтому и автоназвания поездок — по своим границам коммун, а не геокодером Apple (16.11).
 
 Замечания к оформлению, отложенные до этапа дизайна, — в `docs/DESIGN-TODO.md`.
 

@@ -97,8 +97,6 @@ struct AboutPage: View {
                            "When you open the list of countries or download one, the app asks GitHub, where the maps are kept, for these files. GitHub can see which countries you download. Nothing about your rides is sent.")
                 privacyRow("Restoring gaps",
                            "Only when you tap Restore: the two ends of the gap and the points you add go to the FOSSGIS route server in Germany.")
-                privacyRow("Ride names",
-                           "Once for each new ride: its start, finish and up to three points along the way go to Apple to find town names.")
             } header: {
                 Text("What leaves your phone")
             }

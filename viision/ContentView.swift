@@ -82,8 +82,13 @@ struct ContentView: View {
                 focusedSegment = nil
                 if !store.isBusy { areas.start(tracks: store.tracks) }
             }
-            // Поездку удалили: снимаем выбор, если удалили выбранную, и показываем всё.
+            // Границы коммун загружены (или скачали ещё страну) — подбираем названия поездкам без них.
+            .onChange(of: areas.placeFinderVersion) {
+                Task { await store.nameTracks(with: areas.placeFinder) }
+            }
+            // Поездку удалили или пришли новые: снимаем выбор, если удалили выбранную, и показываем всё.
             .onChange(of: store.tracks.count) {
+                Task { await store.nameTracks(with: areas.placeFinder) }
                 if let id = selectedID, !store.tracks.contains(where: { $0.id == id }) {
                     selectedID = nil
                     focusedSegment = nil

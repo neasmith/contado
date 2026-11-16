@@ -72,6 +72,11 @@ import Observation
     private(set) var catalogError: String?
     private(set) var isLoadingCatalog = false
     @ObservationIgnored private var catalogLoadedAt: Date?
+    /// Где какая коммуна — для названий поездок. Готов, когда загружены границы коммун всех скачанных стран.
+    private(set) var placeFinder: PlaceFinder?
+    /// Растёт, когда placeFinder собран заново (скачали или удалили страну) — пора подобрать названия.
+    private(set) var placeFinderVersion = 0
+    @ObservationIgnored private var finderKey = ""
     /// В каких странах из списка твои поездки: код → сколько поездок.
     private(set) var ridesByCountry: [String: Int] = [:]
     @ObservationIgnored private var ridesByCountryKey = ""
@@ -477,6 +482,11 @@ import Observation
             }
             regionsKey = "none"
             visitsKey = ""
+            if placeFinder != nil {
+                placeFinder = nil
+                finderKey = ""
+                placeFinderVersion += 1
+            }
             if status != .ready { status = .ready }
             return
         }
@@ -520,6 +530,15 @@ import Observation
         if regionsKey != dates + "|full" {
             await buildRegions(codes: codes, key: dates + "|full")
             guard !Task.isCancelled else { return }
+        }
+        // Где какая коммуна — для названий поездок.
+        if finderKey != regionsKey {
+            let all = regions
+            let finder = await Task.detached { PlaceFinder(regions: all) }.value
+            guard !Task.isCancelled else { return }
+            placeFinder = finder
+            finderKey = regionsKey
+            placeFinderVersion += 1
         }
         await countVisits(tracks: tracks, ids: ids)
         guard !Task.isCancelled else { return }

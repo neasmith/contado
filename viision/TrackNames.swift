@@ -2,24 +2,36 @@
 //  TrackNames.swift
 //  viision
 //
-//  Названия поездок: черновое автоназвание по городам + ручное переименование.
+//  Названия поездок: автоназвание по коммунам + ручное переименование.
+//  Коммуны берутся из скачанных стран (Places) — без интернета и без Apple.
+//  Поездка в стране, которая ещё не скачана, временно называется по дате («Ride on 12 May»)
+//  и получит название, когда страну скачают.
 //  ЧЕРНОВИК: правила потом проработать всерьёз (районы, перевалы, озёра, endurance…).
 //
 
 import Foundation
-import MapKit
 
 /// Файл с названиями: Documents/names.json. Оригинальные GPX не трогаем.
 nonisolated struct NamesFile: Codable, Sendable {
     var auto: [String: String] = [:]     // id поездки → автоназвание
     var custom: [String: String] = [:]   // id поездки → твоё название (главнее автоматического)
-    var places: [String: String] = [:]   // «44.50,11.33» → город ("" — города там нет)
+    /// 2 — автоназвания по своим границам коммун. Раньше (nil) их давал геокодер Apple:
+    /// такие названия при первом запуске стираются и подбираются заново.
+    var version: Int?
 
+    static let currentVersion = 2
     static var url: URL { URL.documentsDirectory.appending(path: "names.json") }
 
     static func load() -> NamesFile {
         guard let data = try? Data(contentsOf: url),
-              let file = try? JSONDecoder().decode(NamesFile.self, from: data) else { return NamesFile() }
+              var file = try? JSONDecoder().decode(NamesFile.self, from: data) else {
+            return NamesFile(version: currentVersion)
+        }
+        if file.version != currentVersion {
+            file.auto = [:]                 // названия от Apple — заново, по своим границам; свои остаются
+            file.version = currentVersion
+            file.save()
+        }
         return file
     }
 
@@ -27,37 +39,69 @@ nonisolated struct NamesFile: Codable, Sendable {
         guard let data = try? JSONEncoder().encode(self) else { return }
         try? data.write(to: Self.url, options: .atomic)
     }
+}
 
-    /// Ключ места с точностью ~1 км: соседние точки (например, старты от дома) — одно место.
-    static func placeKey(_ point: TrackPoint) -> String {
-        String(format: "%.2f,%.2f", point.latitude, point.longitude)
+/// Где какая коммуна — по скачанным странам. Собирается в фоне, когда Places загрузил границы.
+/// Коммуны разложены по клеткам 0,1° × 0,1°: для точки проверяем только коммуны её клетки.
+nonisolated struct PlaceFinder: Sendable {
+    private let municipalities: [Region]
+    private let grid: [Int64: [Int]]
+    private let countries: [RegionShape]
+
+    private static let cell = 0.1
+    private static func key(_ latitude: Double, _ longitude: Double) -> Int64 {
+        key(row: Int((latitude / cell).rounded(.down)), column: Int((longitude / cell).rounded(.down)))
     }
-}
+    private static func key(row: Int, column: Int) -> Int64 {
+        Int64(row) << 32 | Int64(UInt32(bitPattern: Int32(column)))
+    }
 
-/// Ответ на вопрос «какой тут город».
-nonisolated enum PlaceAnswer: Sendable {
-    case city(String)
-    case noCity      // спросили — города там нет (лес, горы)
-    case failed      // нет сети или Apple просит подождать
-}
-
-nonisolated enum PlaceLookup {
-    /// Спрашиваем у карт Apple, какой город в этой точке.
-    static func city(at point: TrackPoint) async -> PlaceAnswer {
-        let location = CLLocation(latitude: point.latitude, longitude: point.longitude)
-        guard let request = MKReverseGeocodingRequest(location: location) else { return .failed }
-        do {
-            let items: [MKMapItem]? = try await request.mapItems
-            if let city = items?.first?.addressRepresentations?.cityName { return .city(city) }
-            return .noCity
-        } catch {
-            return .failed
+    init(regions: [Region]) {
+        let list = regions.filter { $0.level == 8 && $0.hasShape }
+        var grid: [Int64: [Int]] = [:]
+        for (index, area) in list.enumerated() {
+            guard let box = GeoBox(around: area.rings.joined()) else { continue }
+            let rows = Int((box.minLatitude / Self.cell).rounded(.down))...Int((box.maxLatitude / Self.cell).rounded(.down))
+            let columns = Int((box.minLongitude / Self.cell).rounded(.down))...Int((box.maxLongitude / Self.cell).rounded(.down))
+            for r in rows {
+                for c in columns { grid[Self.key(row: r, column: c), default: []].append(index) }
+            }
         }
+        municipalities = list
+        self.grid = grid
+        countries = regions.filter { $0.level == 2 && $0.hasShape }.map { RegionShape(rings: $0.rings) }
+    }
+
+    /// Точка внутри одной из скачанных стран.
+    func isCovered(_ latitude: Double, _ longitude: Double) -> Bool {
+        countries.contains { $0.contains(latitude: latitude, longitude: longitude) }
+    }
+
+    /// Название коммуны в точке; nil — коммуны не нашлось (море, озеро, щель между упрощёнными границами).
+    func municipality(_ latitude: Double, _ longitude: Double) -> String? {
+        for index in grid[Self.key(latitude, longitude)] ?? [] {
+            let area = municipalities[index]
+            if RegionShape(rings: area.rings, stripCount: 32).contains(latitude: latitude, longitude: longitude) {
+                return area.name
+            }
+        }
+        return nil
     }
 }
 
 /// Правила черновых названий.
 nonisolated enum AutoNamer {
+    /// Пока коммун нет (страна не скачана): «Ride on 12 May», «Walk on 3 June».
+    static func temporaryName(for track: Track) -> String {
+        let word: String
+        switch track.analysis.mode {
+        case .bike: word = "Ride"
+        case .foot: word = "Walk"
+        case .run: word = "Run"
+        }
+        return "\(word) on \(track.startDate.formatted(.dateTime.day().month(.wide)))"
+    }
+
     /// Кольцо: финиш ближе 3 км к старту.
     static func isLoop(_ track: Track) -> Bool {
         guard let first = track.points.first, let last = track.points.last else { return false }
@@ -128,9 +172,9 @@ nonisolated enum AutoNamer {
 }
 
 extension TrackStore {
-    /// Что показывать: твоё название, иначе автоназвание, иначе имя из файла.
+    /// Что показывать: твоё название, иначе автоназвание, иначе временное — по дате.
     func name(of track: Track) -> String {
-        names.custom[track.id] ?? names.auto[track.id] ?? track.name
+        names.custom[track.id] ?? names.auto[track.id] ?? AutoNamer.temporaryName(for: track)
     }
 
     /// Пустое название — вернуть автоматическое.
@@ -140,40 +184,30 @@ extension TrackStore {
         names.save()
     }
 
-    /// Подбирает автоназвания поездкам, у которых их ещё нет. Запросы — по одному, с паузой.
-    func nameMissingTracks() async {
-        guard !isNaming else { return }   // уже идёт — новые поездки он подхватит сам
-        isNaming = true
-        defer { isNaming = false }
-
-        while let track = tracks.first(where: { names.auto[$0.id] == nil && !namingTried.contains($0.id) }) {
-            namingTried.insert(track.id)
-            var cities: [String?] = []
-            for point in AutoNamer.keyPoints(of: track) {
-                switch await city(at: point) {
-                case .city(let name): cities.append(name)
-                case .noCity: cities.append(nil)
-                case .failed: return       // нет сети или Apple притормаживает — продолжим при следующем запуске
+    /// Подбирает автоназвания поездкам, у которых их ещё нет, по коммунам скачанных стран.
+    /// Название даём, только если все опорные точки поездки — в скачанных странах: иначе
+    /// поездка Болонья → Ницца без Франции навсегда осталась бы «Ride in Bologna».
+    func nameTracks(with finder: PlaceFinder?) async {
+        guard let finder else { return }
+        let waiting = tracks.filter { names.auto[$0.id] == nil }
+        guard !waiting.isEmpty else { return }
+        let found = await Task.detached { () -> [String: String] in
+            var result: [String: String] = [:]
+            for track in waiting {
+                let points = AutoNamer.keyPoints(of: track)
+                let places = points.map { finder.municipality($0.latitude, $0.longitude) }
+                // Точка «покрыта», если нашлась коммуна или она хотя бы внутри скачанной страны
+                // (контур страны упрощён, у берега точка может чуть выпасть — коммуна это поправит).
+                let covered = zip(points, places).allSatisfy { point, place in
+                    place != nil || finder.isCovered(point.latitude, point.longitude)
                 }
+                guard !points.isEmpty, covered else { continue }
+                if let name = AutoNamer.name(for: track, cities: places) { result[track.id] = name }
             }
-            if let name = AutoNamer.name(for: track, cities: cities) {
-                names.auto[track.id] = name
-                names.save()
-            }
-        }
-    }
-
-    /// Город в точке: сначала из запомненных, иначе спрашиваем Apple (не чаще раза в 1,2 с).
-    private func city(at point: TrackPoint) async -> PlaceAnswer {
-        let key = NamesFile.placeKey(point)
-        if let known = names.places[key] { return known.isEmpty ? .noCity : .city(known) }
-        try? await Task.sleep(for: .seconds(1.2))
-        let answer = await PlaceLookup.city(at: point)
-        switch answer {
-        case .city(let name): names.places[key] = name
-        case .noCity: names.places[key] = ""
-        case .failed: break
-        }
-        return answer
+            return result
+        }.value
+        guard !found.isEmpty else { return }
+        names.auto.merge(found) { old, _ in old }
+        names.save()
     }
 }

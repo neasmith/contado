@@ -92,9 +92,8 @@ final class TrackStore {
     private(set) var tracks: [Track] = []
     private(set) var isBusy = false
     var problems: [String] = []   // что не получилось в последний раз
-    var names = NamesFile.load()        // названия поездок (TrackNames.swift)
-    var isNaming = false                // идёт ли сейчас подбор названий
-    var namingTried: Set<String> = []   // кого уже пробовали назвать в этот запуск
+    var names = NamesFile.load()        // названия поездок (TrackNames.swift); подбирает их ContentView,
+                                        // когда Places загрузил границы коммун (nameTracks)
     /// Восстановленные пропуски: номер поездки → куски (GapRestore.swift).
     private(set) var restored = RestoredFile.load()
     /// Правки поездок: номер поездки → правки (RideEdits.swift).
@@ -155,7 +154,6 @@ final class TrackStore {
         // Видно в консоли Xcode, когда приложение запущено из Xcode.
         print("Loaded \(tracks.count) tracks in \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
         await syncKomoot(force: true)
-        await nameMissingTracks()
     }
 
     func importFiles(_ urls: [URL]) async {
@@ -166,7 +164,6 @@ final class TrackStore {
         tracks = (tracks + added).sorted { $0.startDate > $1.startDate }
         problems = result.problems
         isBusy = false
-        await nameMissingTracks()
     }
 
     func delete(_ track: Track) {

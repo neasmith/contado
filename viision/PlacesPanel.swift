@@ -20,6 +20,9 @@ struct PlacesPanel: View {
                 suggestions
             } else if !areas.countries.isEmpty {        // страны ещё читаются с телефона — только строка состояния
                 parts(for: areas.placeFocus)
+                // Под твоими странами — где ещё есть поездки, но страна не скачана
+                // (там у поездок временные названия по дате).
+                if areas.placeFocus == nil { suggestions }
             }
         }
         // Обычный список, как в Activities: без «карточек» и их отступов, шапка ровно по краю.
@@ -32,10 +35,10 @@ struct PlacesPanel: View {
         }
         // В списке стран: свежий список (чтобы на карте можно было нажать на нескачанную страну),
         // а если стран ещё нет — в каких странах твои поездки, чтобы предложить их.
-        .task(id: "\(areas.hasCountries)-\(store.isBusy)-\(areas.placeFocusID == nil)") {
+        .task(id: "\(areas.hasCountries)-\(store.isBusy)-\(store.tracks.count)-\(areas.placeFocusID == nil)") {
             guard areas.placeFocusID == nil else { return }
             await areas.loadCatalog()
-            guard !areas.hasCountries, !store.isBusy else { return }
+            guard !store.isBusy else { return }
             await areas.countRidesByCountry(tracks: store.tracks)
         }
         // Список стран — обычным окном снизу: сверху видно полоску карты (neasmith, 16.11).
@@ -116,14 +119,14 @@ struct PlacesPanel: View {
         }
     }
 
-    /// Без стран: страны, где уже есть твои поездки, — скачать одним нажатием.
+    /// Нескачанные страны, где уже есть твои поездки, — скачать одним нажатием.
     @ViewBuilder
     private var suggestions: some View {
         let countries = (areas.catalog?.countries ?? [])
-            .filter { (areas.ridesByCountry[$0.code] ?? 0) > 0 }
+            .filter { (areas.ridesByCountry[$0.code] ?? 0) > 0 && !areas.installed.contains($0.code) }
             .sorted { (areas.ridesByCountry[$0.code] ?? 0) > (areas.ridesByCountry[$1.code] ?? 0) }
         if !countries.isEmpty {
-            Section("Where you ride") {
+            Section(areas.hasCountries ? "Your rides, not downloaded yet" : "Where you ride") {
                 ForEach(countries) { country in
                     CountryRow(country: country, code: country.code, name: country.name)
                 }
