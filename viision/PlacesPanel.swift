@@ -8,17 +8,18 @@ struct PlacesPanel: View {
     @Environment(AreaStore.self) private var areas
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        // Всё — один прокручиваемый список, шапка — его первая строка: на низкой панели всегда видно
+        // начало экрана (раньше шапка стояла над списком и на низкой панели срезалась сверху).
+        List {
             header
-                .padding(.horizontal, 20)
-                .padding(.top, 10)
-                .padding(.bottom, 8)
+                .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 8, trailing: 20))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             if let focus = areas.placeFocus {
-                list(for: focus)
-            } else {
-                Spacer()
+                parts(for: focus)
             }
         }
+        .scrollContentBackground(.hidden)
         // Запуск подсчёта, когда поездки загрузились или их стало больше/меньше.
         .task(id: "\(store.isBusy)-\(store.tracks.count)") {
             guard !store.isBusy else { return }
@@ -38,13 +39,13 @@ struct PlacesPanel: View {
                         Label(parent.displayName, systemImage: "chevron.left")
                             .font(.subheadline)
                     }
+                    .buttonStyle(.borderless)       // в строке списка нажимается только сама кнопка
                 }
                 Text(focus.displayName).font(.title2.bold())
                 summary(for: focus)
                 groupingPicker(for: focus)
-            } else {
-                Text("Places").font(.title2.bold())
             }
+            // Название экрана — во вкладках над панелью.
             AreasStatusLine()
         }
     }
@@ -95,7 +96,8 @@ struct PlacesPanel: View {
 
     // MARK: - Список частей
 
-    private func list(for focus: Region) -> some View {
+    @ViewBuilder
+    private func parts(for focus: Region) -> some View {
         let children = areas.placeParts(of: focus)
         // Сверху — где больше посещено.
         let visited = children.filter { areas.rides(in: $0) > 0 }
@@ -105,19 +107,16 @@ struct PlacesPanel: View {
         let notVisited = showsNotVisited ? children.filter { areas.rides(in: $0) == 0 } : []
         let title = areas.grouping(of: focus)?.title ?? focus.childrenTitle
 
-        return List {
-            if !children.isEmpty {
-                Section(title) {
-                    ForEach(visited) { row($0, in: focus) }
-                    if !notVisited.isEmpty {
-                        DisclosureGroup("Not visited · \(notVisited.count)") {
-                            ForEach(notVisited) { row($0, in: focus) }
-                        }
+        if !children.isEmpty {
+            Section(title) {
+                ForEach(visited) { row($0, in: focus) }
+                if !notVisited.isEmpty {
+                    DisclosureGroup("Not visited · \(notVisited.count)") {
+                        ForEach(notVisited) { row($0, in: focus) }
                     }
                 }
             }
         }
-        .scrollContentBackground(.hidden)
     }
 
     /// Строка части. Если часть лежит глубже (коммуна у региона, провинция у Италии),
@@ -199,6 +198,7 @@ struct AreasStatusLine: View {
                 Button("Try again") {
                     areas.start(tracks: store.tracks)
                 }
+                .buttonStyle(.borderless)       // в строке списка нажимается только сама кнопка
             }
         }
     }
