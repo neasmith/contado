@@ -17,7 +17,8 @@ import MapLibre
 /// Куда навести камеру. Новый id — новый подлёт, даже если цель та же.
 struct MapCameraTarget: Equatable {
     enum Kind: Equatable {
-        case everything        // все поездки
+        case everything        // все показанные поездки
+        case home              // где катаешься чаще всего (без самых далёких поездок)
         case box(GeoBox)       // рамка: поездка, кусок, область
     }
 
@@ -25,6 +26,7 @@ struct MapCameraTarget: Equatable {
     var id = UUID()
 
     static var everything: MapCameraTarget { MapCameraTarget(kind: .everything) }
+    static var home: MapCameraTarget { MapCameraTarget(kind: .home) }
     static func box(_ box: GeoBox) -> MapCameraTarget { MapCameraTarget(kind: .box(box)) }
 }
 
@@ -38,6 +40,16 @@ struct MapTap {
 /// Выбрали на телефоне из Positron, Bright, Liberty, VersaTiles Colorful и OpenFreeMap Dark.
 enum MapBase {
     static let styleURL = URL(string: "https://tiles.openfreemap.org/styles/liberty")!
+}
+
+/// Куда повёрнута карта — для компаса в верхнем ряду (ContentView). Отдельный объект:
+/// при повороте карты обновляется только компас, а не весь экран.
+@Observable final class MapHeading {
+    var degrees: Double = 0                     // 0 — север сверху
+    @ObservationIgnored var resetNorth: (() -> Void)?
+
+    /// Карта повёрнута — компас нужен.
+    var isRotated: Bool { abs(degrees) > 0.5 && abs(degrees - 360) > 0.5 }
 }
 
 /// Высота панели снизу: от неё зависит, сколько места оставить камере.
@@ -81,6 +93,7 @@ struct MapLibreView: UIViewRepresentable {
     let onTap: (MapTap) -> Void
     let onGapGesture: (GapGesture) -> Void
     let onPartGesture: (PartGesture) -> Void
+    let heading: MapHeading
 
     func makeCoordinator() -> MapCoordinator { MapCoordinator() }
 
@@ -92,9 +105,10 @@ struct MapLibreView: UIViewRepresentable {
         // Постоянного значка «i» нет: подпись авторов карты показывает ContentView при запуске
         // (по правилам OSMF она может исчезнуть через 5 секунд), полный список — в «о приложении».
         view.attributionButton.isHidden = true
-        // Снизу всё закрывает панель — компас ставим наверх, под переключатель.
-        view.compassViewPosition = .topLeft
-        view.compassViewMargins = CGPoint(x: 8, y: 56)
+        // Свой компас — в верхнем ряду, слева, как шестерёнка справа (ContentView); встроенный прячем.
+        view.compassView.compassVisibility = .hidden
+        heading.resetNorth = { [weak view] in view?.resetNorth() }
+        context.coordinator.heading = heading
         // Пока поездки грузятся — вся Италия.
         view.setCenter(CLLocationCoordinate2D(latitude: 42.5, longitude: 12.5), zoomLevel: 4.5, animated: false)
 
@@ -138,6 +152,7 @@ final class MapCoordinator: NSObject {
     var onTap: ((MapTap) -> Void)?
     var onGapGesture: ((GapGesture) -> Void)?
     var onPartGesture: ((PartGesture) -> Void)?
+    var heading: MapHeading?
 
     private var style: MLNStyle?
     private var scene: MapScene?
@@ -558,6 +573,7 @@ final class MapCoordinator: NSObject {
         let wanted: GeoBox?
         switch target.kind {
         case .everything: wanted = GeoBox.combined(scene.tracks.map(\.box))
+        case .home: wanted = GeoBox.mainArea(scene.tracks.map(\.box))
         case .box(let value): wanted = value
         }
         guard let box = wanted, mapView.bounds.width > 1, mapView.bounds.height > 1 else { return }
@@ -600,6 +616,17 @@ extension MapCoordinator: MLNMapViewDelegate {
     @objc(mapView:didFinishLoadingStyle:)
     func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
         styleLoaded(style)
+    }
+
+    /// Карту двигают или поворачивают — компас поворачивается вместе с ней.
+    @objc(mapViewRegionIsChanging:)
+    func mapViewRegionIsChanging(_ mapView: MLNMapView) {
+        if heading?.degrees != mapView.direction { heading?.degrees = mapView.direction }
+    }
+
+    @objc(mapView:regionDidChangeAnimated:)
+    func mapView(_ mapView: MLNMapView, regionDidChangeAnimated animated: Bool) {
+        if heading?.degrees != mapView.direction { heading?.degrees = mapView.direction }
     }
 }
 

@@ -65,6 +65,24 @@ nonisolated struct GeoBox: Equatable, Sendable {
         for box in boxes.dropFirst() { result = result.union(box) }
         return result
     }
+
+    /// Где катаешься чаще всего: «середина» поездок (медиана их центров) и поездки вокруг неё,
+    /// без 20% самых далёких — одиночная поездка на другой конец страны не отодвигает камеру.
+    static func mainArea(_ boxes: [GeoBox]) -> GeoBox? {
+        guard boxes.count >= 5 else { return combined(boxes) }
+        let latitudes = boxes.map { ($0.minLatitude + $0.maxLatitude) / 2 }
+        let longitudes = boxes.map { ($0.minLongitude + $0.maxLongitude) / 2 }
+        let middleLatitude = latitudes.sorted()[boxes.count / 2]
+        let middleLongitude = longitudes.sorted()[boxes.count / 2]
+        let scale = cos(middleLatitude * .pi / 180)        // градус долготы короче градуса широты
+        let distances = boxes.indices.map { i -> Double in
+            let dy = latitudes[i] - middleLatitude
+            let dx = (longitudes[i] - middleLongitude) * scale
+            return dx * dx + dy * dy
+        }
+        let limit = distances.sorted()[Int(Double(boxes.count - 1) * 0.8)]
+        return combined(boxes.indices.filter { distances[$0] <= limit }.map { boxes[$0] })
+    }
 }
 
 // MARK: - Поездки

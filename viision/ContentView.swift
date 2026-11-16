@@ -12,7 +12,8 @@ struct ContentView: View {
     @State private var store = TrackStore()
     @State private var areas = AreaStore()
     @State private var mode: MapMode = .activities
-    @State private var camera: MapCameraTarget = .everything    // куда смотрит карта
+    @State private var camera: MapCameraTarget = .home          // куда смотрит карта
+    @State private var heading = MapHeading()                   // поворот карты — для компаса
     @State private var selectedID: String?                       // выбранная поездка или nil
     @State private var focusedSegment: Int?                      // кусок, выбранный в хронологии
     @State private var ridesHere: [String]?                      // поездки под нажатием на карту
@@ -50,10 +51,10 @@ struct ContentView: View {
             }
             // Открыли или закрыли календарь, выбрали другой месяц, год или день — камера на показанные поездки.
             .onChange(of: showCalendar) {
-                if mode == .activities && selectedID == nil { camera = .everything }
+                if mode == .activities && selectedID == nil { camera = overviewCamera }
             }
             .onChange(of: period) {
-                if mode == .activities && showCalendar && selectedID == nil { camera = .everything }
+                if mode == .activities && showCalendar && selectedID == nil { camera = overviewCamera }
             }
             // Выбрали другую область — камера летит туда.
             .onChange(of: areas.placeFocusID) {
@@ -118,7 +119,8 @@ struct ContentView: View {
                         panel: mapPanel,
                         onTap: handleTap,
                         onGapGesture: handleGapGesture,
-                        onPartGesture: handlePartGesture)
+                        onPartGesture: handlePartGesture,
+                        heading: heading)
             .equatable()
     }
 
@@ -136,10 +138,15 @@ struct ContentView: View {
         return panelHeight == .large ? .large : .medium
     }
 
-    /// Сверху: переключатель режимов посередине, шестерёнка настроек справа.
-    /// При запуске под шестерёнкой — подпись авторов карты.
+    /// Сверху: компас слева (только когда карта повёрнута), переключатель режимов посередине,
+    /// шестерёнка настроек справа. При запуске под шестерёнкой — подпись авторов карты.
     private var modePicker: some View {
         ZStack {
+            HStack {
+                CompassButton(heading: heading)
+                Spacer()
+            }
+            .padding(.leading, 8)
             Picker("Mode", selection: $mode) {
                 ForEach(MapMode.allCases) { item in
                     Text(item.title).tag(item)
@@ -281,11 +288,15 @@ struct ContentView: View {
         return calendarFilter ? base + "-cal-" + period.key : base
     }
 
-    /// В Activities — все показанные поездки разом, в Places — открытая область.
+    /// Обзор в Activities: открыт календарь — все поездки выбранного времени,
+    /// иначе — где катаешься чаще всего.
+    private var overviewCamera: MapCameraTarget { calendarFilter ? .everything : .home }
+
+    /// В Activities — обзор поездок, в Places — открытая область.
     private func resetCamera() {
         switch mode {
         case .activities:
-            camera = .everything
+            camera = overviewCamera
         case .places:
             if let area = areas.placeFocus, let target = areas.shaped(area) { show(target.box) }
         }
@@ -351,7 +362,7 @@ struct ContentView: View {
     private func deselect() {
         selectedID = nil
         focusedSegment = nil
-        camera = .everything
+        camera = overviewCamera
     }
 
     /// Нажали на кусок в хронологии. Повторное нажатие — обратно ко всей поездке.
@@ -659,6 +670,7 @@ private struct MapLayer: View, Equatable {
     let onTap: (MapTap) -> Void
     let onGapGesture: (GapGesture) -> Void
     let onPartGesture: (PartGesture) -> Void
+    let heading: MapHeading
 
     /// Сравниваем только короткие признаки, а не тысячи точек.
     static func == (a: MapLayer, b: MapLayer) -> Bool {
@@ -667,8 +679,32 @@ private struct MapLayer: View, Equatable {
 
     var body: some View {
         MapLibreView(scene: scene, camera: camera, panel: panel, onTap: onTap,
-                     onGapGesture: onGapGesture, onPartGesture: onPartGesture)
+                     onGapGesture: onGapGesture, onPartGesture: onPartGesture, heading: heading)
             .ignoresSafeArea()
+    }
+}
+
+/// Компас в верхнем ряду: появляется, только когда карта повёрнута; стрелка показывает на север,
+/// нажатие — север снова сверху.
+private struct CompassButton: View {
+    let heading: MapHeading
+
+    var body: some View {
+        if heading.isRotated {
+            Button {
+                heading.resetNorth?()
+            } label: {
+                Image(systemName: "location.north.line.fill")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.red)
+                    .rotationEffect(.degrees(-heading.degrees))
+                    .frame(width: 32, height: 32)
+            }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.circle)
+            .accessibilityLabel("Compass, tap to turn north up")
+            .transition(.opacity)
+        }
     }
 }
 
