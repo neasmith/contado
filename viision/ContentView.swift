@@ -717,27 +717,35 @@ private struct MapLayer: View, Equatable {
     }
 }
 
-/// Вкладки панели над её экранами: Calendar · Activities · Places. Нажатие — перейти,
-/// а ещё панель листается свайпом влево-вправо. Подписи показывают, что соседние экраны есть.
+/// Вкладки панели над её экранами — они же заголовок: активный экран крупно.
+/// Три равные колонки: Calendar прижат влево, Activities — точно по центру, Places — вправо.
+/// Нажатие — перейти; панель ещё листается свайпом влево-вправо.
 private struct PanelTabs: View {
     @Binding var mode: MapMode
 
     var body: some View {
-        HStack(spacing: 22) {
-            ForEach(MapMode.allCases) { item in
-                Button {
-                    withAnimation(.snappy) { mode = item }
-                } label: {
-                    Text(item.title)
-                        .font(item == mode ? .headline : .subheadline)
-                        .foregroundStyle(item == mode ? Color.primary : Color.secondary)
-                }
-                .buttonStyle(.plain)
-            }
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
+            tab(.calendar, alignment: .leading)
+            tab(.activities, alignment: .center)
+            tab(.places, alignment: .trailing)
         }
-        .padding(.top, 16)
-        .padding(.bottom, 2)
-        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 20)
+        .padding(.top, 14)
+        .padding(.bottom, 10)       // воздух между заголовком и содержимым экрана
+    }
+
+    private func tab(_ item: MapMode, alignment: Alignment) -> some View {
+        Button {
+            withAnimation(.snappy) { mode = item }
+        } label: {
+            Text(item.title)
+                .font(item == mode ? .title2.bold() : .subheadline)
+                .foregroundStyle(item == mode ? Color.primary : Color.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity, alignment: alignment)
     }
 }
 
