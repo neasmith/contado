@@ -2,20 +2,21 @@
 //  MapStyle.swift
 //  viision
 //
-//  Вид карты — опыт (настройки → Design experiments → Map style), чтобы сравнить на телефоне:
+//  Вид карты (настройки → Map style):
 //  • Standard — Liberty от OpenFreeMap, как есть;
-//  • Relief — холмы и горы темнее с высотой (от светло-серого к тёмно-серому), вершины подписаны;
-//  • Calm — меньше цвета: приглушённые леса, парки и вода, без значков заведений.
-//  Relief и Calm — копия стиля Liberty с правками: файл в Caches, карта открывает его как обычный стиль.
-//  Цвет по высоте — слой color-relief ядра MapLibre (есть с версии 6.24) из тех же высот AWS,
-//  что и тени склонов.
+//  • Relief — копия Liberty с правками: карта в целом темнее (меньше яркого белого), холмы и горы
+//    темнеют с высотой (от светло-серого к тёмно-серому) и рисуются резче, вершины подписаны,
+//    дороги темнее — автострады тёмно-оранжевые, обычные дороги — охристые, чтобы их не путать.
+//  Копия — файл в Caches, карта открывает его как обычный стиль. Цвет по высоте — слой color-relief,
+//  резкие склоны — способ «igor» у теней склонов (оба есть в ядре MapLibre с версии 6.24),
+//  высоты — те же тайлы AWS, что и у теней склонов в Standard.
 //
 
 import Foundation
 
 /// Вид карты.
 enum MapAppearance: String, CaseIterable, Identifiable {
-    case standard, relief, calm
+    case standard, relief
 
     var id: Self { self }
 
@@ -23,7 +24,6 @@ enum MapAppearance: String, CaseIterable, Identifiable {
         switch self {
         case .standard: return "Standard"
         case .relief: return "Relief"
-        case .calm: return "Calm"
         }
     }
 
@@ -31,8 +31,7 @@ enum MapAppearance: String, CaseIterable, Identifiable {
     var shadeStrength: Double {
         switch self {
         case .standard: return 0.35
-        case .relief: return 0.55
-        case .calm: return 0.2
+        case .relief: return 0.8
         }
     }
 
@@ -46,6 +45,7 @@ nonisolated enum MapStyleBuilder {
     static let demSourceID = "v-relief-dem"
     static let demTiles = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
     static let colorReliefID = "v-color-relief"
+    static let hillshadeID = "v-relief"                 // тот же номер, что у теней склонов в MapLayers
 
     private static var folder: URL { URL.cachesDirectory.appending(path: "MapStyles") }
 
@@ -54,8 +54,10 @@ nonisolated enum MapStyleBuilder {
     static func url(for appearance: String) async -> URL {
         guard appearance != "standard", let liberty = await libertyJSON(),
               var style = (try? JSONSerialization.jsonObject(with: liberty)) as? [String: Any] else { return libertyURL }
-        if appearance == "relief" { addRelief(to: &style) }
-        if appearance == "calm" { calm(&style) }
+        if appearance == "relief" {
+            addRelief(to: &style)
+            darken(&style)
+        }
         let file = folder.appending(path: "\(appearance).json")
         guard let data = try? JSONSerialization.data(withJSONObject: style) else { return libertyURL }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -102,16 +104,33 @@ nonisolated enum MapStyleBuilder {
             "paint": [
                 "color-relief-color": [
                     "interpolate", ["linear"], ["elevation"],
-                    0, "rgba(90, 90, 90, 0)",
-                    150, "rgba(90, 90, 90, 0.06)",
-                    500, "rgba(80, 80, 80, 0.18)",
-                    1000, "rgba(70, 70, 70, 0.32)",
-                    1800, "rgba(55, 55, 55, 0.48)",
-                    3000, "rgba(40, 40, 40, 0.62)",
+                    0, "rgba(80, 80, 80, 0)",
+                    100, "rgba(80, 80, 80, 0.08)",
+                    300, "rgba(75, 75, 75, 0.2)",
+                    700, "rgba(65, 65, 65, 0.34)",
+                    1200, "rgba(55, 55, 55, 0.47)",
+                    2000, "rgba(45, 45, 45, 0.58)",
+                    3000, "rgba(35, 35, 35, 0.68)",
                 ] as [Any],
             ] as [String: Any],
         ]
-        layers.insert(colorRelief, at: firstLineIndex(in: layers))
+        // Тени склонов здесь же, сразу над цветом по высоте: способ «igor» рисует склоны резче,
+        // тени темнее, блики слабее — меньше «засвеченных» гор. Свои тени MapLayers тогда не добавляет.
+        let hillshade: [String: Any] = [
+            "id": hillshadeID,
+            "type": "hillshade",
+            "source": demSourceID,
+            "paint": [
+                "hillshade-method": "igor",
+                "hillshade-exaggeration": 0.8,
+                "hillshade-shadow-color": ["rgba(30, 30, 30, 0.6)"],
+                "hillshade-highlight-color": ["rgba(255, 255, 255, 0.12)"],
+                "hillshade-accent-color": "rgba(40, 40, 40, 0.2)",
+            ] as [String: Any],
+        ]
+        let anchor = firstLineIndex(in: layers)
+        layers.insert(hillshade, at: anchor)
+        layers.insert(colorRelief, at: anchor)
 
         // Вершины: название и высота, с 9-го приближения (если в стиле своих подписей вершин нет).
         if !layers.contains(where: { ($0["source-layer"] as? String) == "mountain_peak" }) {
@@ -139,29 +158,42 @@ nonisolated enum MapStyleBuilder {
         style["layers"] = layers
     }
 
-    /// Calm: приглушённые леса и парки, серо-голубая вода, тёплый светлый фон, без значков заведений.
-    private static func calm(_ style: inout [String: Any]) {
+    /// Relief: меньше яркого белого — фон, мелкие дороги и вода темнее; дороги темнее, но автострады
+    /// (тёмно-оранжевые) по-прежнему отличаются от обычных дорог (охристых).
+    private static func darken(_ style: inout [String: Any]) {
         guard var layers = style["layers"] as? [[String: Any]] else { return }
         for i in layers.indices {
+            let id = layers[i]["id"] as? String ?? ""
             let type = layers[i]["type"] as? String ?? ""
             let sourceLayer = layers[i]["source-layer"] as? String ?? ""
             var paint = layers[i]["paint"] as? [String: Any] ?? [:]
-            var layout = layers[i]["layout"] as? [String: Any] ?? [:]
-            switch (type, sourceLayer) {
-            case ("background", _):
-                paint["background-color"] = "#f3f2ee"
-            case ("fill", "landcover"), ("fill", "landuse"), ("fill", "park"):
-                paint["fill-opacity"] = 0.25
-            case ("fill", "water"):
-                paint["fill-color"] = "#cbd5dc"
-            case ("symbol", "poi"):
-                layout["visibility"] = "none"
-            default:
+            if type == "background" {
+                paint["background-color"] = "#e6e2da"
+            } else if type == "fill" && sourceLayer == "water" {
+                paint["fill-color"] = "rgb(138, 170, 232)"
+            } else if type == "line" && sourceLayer == "transportation" {
+                guard let color = roadColor(for: id) else { continue }
+                paint["line-color"] = color
+            } else {
                 continue
             }
             layers[i]["paint"] = paint
-            layers[i]["layout"] = layout
         }
         style["layers"] = layers
+    }
+
+    /// Новый цвет дороги по номеру слоя Liberty (road_…, bridge_…, tunnel_…); nil — не трогаем (железные дороги).
+    private static func roadColor(for id: String) -> String? {
+        let casing = id.hasSuffix("_casing")
+        if id.contains("motorway") { return casing ? "#a85a1c" : "#dc7f35" }      // автострады — тёмно-оранжевые
+        if id.contains("trunk_primary") || id.contains("secondary_tertiary") || id.hasSuffix("_link")
+            || id.hasSuffix("_link_casing") {
+            return casing ? "#b48a3c" : "#e2bd62"                                   // обычные дороги — охра
+        }
+        if id.contains("minor") || id.contains("service_track") || id.contains("street") {
+            return casing ? "#b3afa8" : "#f1eee8"                                   // мелкие — не чисто белые
+        }
+        if id.contains("path_pedestrian") { return casing ? nil : "#f1eee8" }
+        return nil
     }
 }

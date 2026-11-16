@@ -157,17 +157,31 @@ struct ActivitiesPanel: View {
                             .foregroundStyle(.orange)
                     }
                 }
-                ForEach(shown) { track in
-                    Button {
-                        onSelect(track)
-                    } label: {
-                        TrackRow(track: track, name: store.name(of: track))
-                    }
-                    .buttonStyle(.plain)
+                // Обзор: этот месяц, месяцы за год, последняя поездка, коммуны (Overview.swift).
+                // На половине экрана видно как раз его, ниже — все поездки.
+                if !filtered && !store.tracks.isEmpty {
+                    ActivityOverview(onSelect: onSelect, onOpenMonth: { month in
+                        period = CalendarPeriod(scope: .month, anchor: month, day: nil)
+                        showCalendar = true
+                    })
                 }
-                .onDelete { rows in
-                    let doomed = rows.map { shown[$0] }   // сначала запоминаем, потом удаляем
-                    doomed.forEach { store.delete($0) }
+                Section {
+                    ForEach(shown) { track in
+                        Button {
+                            onSelect(track)
+                        } label: {
+                            TrackRow(track: track, name: store.name(of: track))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .onDelete { rows in
+                        let doomed = rows.map { shown[$0] }   // сначала запоминаем, потом удаляем
+                        doomed.forEach { store.delete($0) }
+                    }
+                } header: {
+                    if !filtered && !store.tracks.isEmpty {
+                        Text("All activities")
+                    }
                 }
             }
             .listStyle(.plain)

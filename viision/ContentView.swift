@@ -30,7 +30,6 @@ struct ContentView: View {
     @State private var showCredit = true                         // подпись авторов карты при запуске
     @AppStorage(MapSettings.ferries) private var showFerries = true
     @AppStorage(MapSettings.relief) private var showRelief = true
-    @AppStorage(MapSettings.solidPanels) private var solidPanels = true
     @AppStorage(MapAppearance.key) private var appearance = MapAppearance.standard
 
     private let panelSmall: PresentationDetent = .height(110)
@@ -151,7 +150,7 @@ struct ContentView: View {
             }
             .pickerStyle(.segmented)
             .frame(maxWidth: 240)
-            .modifier(SolidSurface(isOn: solidPanels, shape: Capsule(), padding: 3))
+            .modifier(SolidSurface(shape: Capsule(), padding: 3))
             HStack {
                 Spacer()
                 settingsButton
@@ -170,34 +169,20 @@ struct ContentView: View {
         }
     }
 
-    /// Шестерёнка: плотный белый кружок с тенью или стандартная (стекло) — опыт из настроек.
-    @ViewBuilder
+    /// Шестерёнка: плотный кружок с тенью (стекло выглядело дёшево).
     private var settingsButton: some View {
-        if solidPanels {
-            Button {
-                showSettings = true
-            } label: {
-                Image(systemName: "gearshape")
-                    .font(.body.weight(.semibold))
-                    .frame(width: 40, height: 40)
-                    .background(Color(uiColor: .systemBackground), in: Circle())
-                    .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.tint)
-            .accessibilityLabel("Settings")
-        } else {
-            Button {
-                showSettings = true
-            } label: {
-                Image(systemName: "gearshape")
-                    .font(.body.weight(.semibold))
-                    .frame(width: 32, height: 32)
-            }
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.circle)
-            .accessibilityLabel("Settings")
+        Button {
+            showSettings = true
+        } label: {
+            Image(systemName: "gearshape")
+                .font(.body.weight(.semibold))
+                .frame(width: 40, height: 40)
+                .background(Color(uiColor: .systemBackground), in: Circle())
+                .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
         }
+        .buttonStyle(.plain)
+        .foregroundStyle(.tint)
+        .accessibilityLabel("Settings")
     }
 
     /// Авторы карты: по правилам OSMF подпись видна, когда карта появляется, без нажатий,
@@ -246,8 +231,8 @@ struct ContentView: View {
             SettingsSheet()
                 .environment(store)
         }
-        // Опыт: плотная панель вместо стекла.
-        .modifier(SolidPanel(isOn: solidPanels))
+        // Плотная панель вместо стекла.
+        .presentationBackground(Color(uiColor: .systemBackground))
         // Карта под панелью нажимается, пока панель не выше половины экрана (а при правке пропуска — всегда).
         .presentationDetents(panelDetents, selection: $panelHeight)
         .presentationBackgroundInteraction(isEditingOnMap ? .enabled : .enabled(upThrough: .medium))
@@ -704,34 +689,16 @@ private struct MapLayer: View, Equatable {
     }
 }
 
-/// Опыт «плотные панели»: однотонный фон с лёгкой тенью вместо стекла.
+/// Плотная поверхность: однотонный фон с лёгкой тенью вместо стекла.
 private struct SolidSurface<S: Shape>: ViewModifier {
-    let isOn: Bool
     let shape: S
     let padding: CGFloat
 
     func body(content: Content) -> some View {
-        if isOn {
-            content
-                .padding(padding)
-                .background(Color(uiColor: .systemBackground), in: shape)
-                .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
-        } else {
-            content
-        }
-    }
-}
-
-/// Опыт «плотные панели» для панели снизу: однотонный фон вместо стекла.
-private struct SolidPanel: ViewModifier {
-    let isOn: Bool
-
-    func body(content: Content) -> some View {
-        if isOn {
-            content.presentationBackground(Color(uiColor: .systemBackground))
-        } else {
-            content
-        }
+        content
+            .padding(padding)
+            .background(Color(uiColor: .systemBackground), in: shape)
+            .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
     }
 }
 
