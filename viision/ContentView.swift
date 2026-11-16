@@ -26,6 +26,7 @@ struct ContentView: View {
     @State private var gapsOnly = false                          // в списке — только поездки с пропусками
     @State private var period = CalendarPeriod()                 // что выбрано в календаре
     @State private var showSettings = false                      // открыты настройки (шестерёнка наверху)
+    @State private var offeredCountry: CatalogCountry?          // нажали на нескачанную страну — предлагаем скачать
     @State private var showCredit = true                         // подпись авторов карты при запуске
     @AppStorage(MapSettings.ferries) private var showFerries = true
     @AppStorage(MapSettings.relief) private var showRelief = true
@@ -203,6 +204,17 @@ struct ContentView: View {
         }
         .environment(store)
         .environment(areas)
+        // Нажали на карте на нескачанную страну. Вопрос — из панели: поверх открытой панели
+        // сама карта ничего показать не может.
+        .alert(offeredCountry.map { "Download \($0.name)?" } ?? "",
+               isPresented: Binding(get: { offeredCountry != nil }, set: { if !$0 { offeredCountry = nil } }),
+               presenting: offeredCountry) { country in
+            Button("Download") { areas.download(country.code) }
+            Button("Cancel", role: .cancel) {}
+        } message: { country in
+            Text("\(country.municipalities.formatted()) municipalities · "
+                 + ByteCountFormatter.string(fromByteCount: Int64(country.size), countStyle: .file))
+        }
         // Настройки — на весь экран, без полоски карты сверху (два окна снизу сразу показать нельзя).
         .fullScreenCover(isPresented: $showSettings) {
             SettingsSheet()
@@ -376,6 +388,9 @@ struct ContentView: View {
             let parts = areas.placeMapParts(of: areas.placeFocus)
             if let part = areas.area(at: latitude, longitude, among: parts) {
                 areas.setPlaceFocus(part)
+            } else if areas.placeFocus == nil, let country = areas.catalogCountry(at: latitude, longitude) {
+                // В списке стран нажали на страну, которой ещё нет на телефоне, — предлагаем её скачать.
+                offeredCountry = country
             }
         }
     }

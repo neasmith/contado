@@ -71,6 +71,7 @@ import Observation
     private(set) var catalog: CountryCatalog? = MapFiles.savedCatalog()
     private(set) var catalogError: String?
     private(set) var isLoadingCatalog = false
+    @ObservationIgnored private var catalogLoadedAt: Date?
     /// В каких странах из списка твои поездки: код → сколько поездок.
     private(set) var ridesByCountry: [String: Int] = [:]
     @ObservationIgnored private var ridesByCountryKey = ""
@@ -363,16 +364,30 @@ import Observation
     // MARK: - Скачать и удалить страну
 
     /// Свежий список стран с GitHub. Не вышло — остаётся сохранённый.
-    func loadCatalog() async {
+    /// maxAge — не качать заново, если скачивали недавно (по умолчанию — час; потянул список вниз — 0).
+    func loadCatalog(maxAge: TimeInterval = 3600) async {
         guard !isLoadingCatalog else { return }
+        if let last = catalogLoadedAt, catalog != nil, Date().timeIntervalSince(last) < maxAge { return }
         isLoadingCatalog = true
+        defer { isLoadingCatalog = false }
         do {
             catalog = try await MapFiles.downloadCatalog()
             catalogError = nil
+            catalogLoadedAt = Date()
         } catch {
             catalogError = "Couldn't load the list of countries. \(error.localizedDescription)"
         }
-        isLoadingCatalog = false
+    }
+
+    /// Нескачанная страна под точкой — по грубым контурам из списка стран.
+    /// Нажали на неё на карте в списке стран — приложение предлагает её скачать.
+    func catalogCountry(at latitude: Double, _ longitude: Double) -> CatalogCountry? {
+        for country in catalog?.countries ?? [] where !installed.contains(country.code) {
+            if RegionShape(rings: Rings.decode(country.outline)).contains(latitude: latitude, longitude: longitude) {
+                return country
+            }
+        }
+        return nil
     }
 
     /// В каких странах списка твои поездки — для порядка в списке стран.
@@ -525,7 +540,7 @@ import Observation
     }
 
     /// Название страны по коду: из списка стран или по-английски из системы.
-    private func countryName(_ code: String) -> String {
+    func countryName(_ code: String) -> String {
         catalog?.countries.first { $0.code == code }?.name
             ?? Locale(identifier: "en").localizedString(forRegionCode: code) ?? code
     }

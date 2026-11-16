@@ -67,7 +67,7 @@ struct CountriesSheet: View {
                         } description: {
                             Text(error)
                         } actions: {
-                            Button("Try again") { Task { await areas.loadCatalog() } }
+                            Button("Try again") { Task { await areas.loadCatalog(maxAge: 0) } }
                         }
                     } else {
                         ProgressView()
@@ -81,7 +81,7 @@ struct CountriesSheet: View {
                     Button("Done") { dismiss() }
                 }
             }
-            .refreshable { await areas.loadCatalog() }
+            .refreshable { await areas.loadCatalog(maxAge: 0) }
             .task {
                 await areas.loadCatalog()
                 await areas.countRidesByCountry(tracks: store.tracks)

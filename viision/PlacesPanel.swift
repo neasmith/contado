@@ -30,10 +30,12 @@ struct PlacesPanel: View {
             guard !store.isBusy else { return }
             areas.start(tracks: store.tracks)
         }
-        // Стран ещё нет — сразу узнаём, в каких странах твои поездки, чтобы предложить их.
-        .task(id: "\(areas.hasCountries)-\(store.isBusy)") {
-            guard !areas.hasCountries, !store.isBusy else { return }
+        // В списке стран: свежий список (чтобы на карте можно было нажать на нескачанную страну),
+        // а если стран ещё нет — в каких странах твои поездки, чтобы предложить их.
+        .task(id: "\(areas.hasCountries)-\(store.isBusy)-\(areas.placeFocusID == nil)") {
+            guard areas.placeFocusID == nil else { return }
             await areas.loadCatalog()
+            guard !areas.hasCountries, !store.isBusy else { return }
             await areas.countRidesByCountry(tracks: store.tracks)
         }
         // Список стран — обычным окном снизу: сверху видно полоску карты (neasmith, 16.11).
@@ -195,6 +197,13 @@ struct PlacesPanel: View {
                             ForEach(notVisited) { row($0, in: focus) }
                         }
                     }
+                    // Коммуны всей страны — только посещённые; без подсказки пустой список похож на ошибку.
+                    if !showsNotVisited {
+                        Text(onlyVisitedHint(focus, empty: visited.isEmpty))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .listRowSeparator(.hidden)
+                    }
                 }
             }
         } else {
@@ -208,6 +217,15 @@ struct PlacesPanel: View {
                 }
             }
         }
+    }
+
+    /// «No visited municipalities here yet. Open a state or a district to see all of them.»
+    private func onlyVisitedHint(_ focus: Region, empty: Bool) -> String {
+        let kinds = areas.groupingOptions(of: focus).filter { $0 != .comuni }
+            .map { "a " + areas.levelName($0.level, in: focus, plural: false).lowercased() }
+        let open = kinds.isEmpty ? "" : " Open \(kinds.joined(separator: " or ")) to see all of them."
+        return (empty ? "No visited municipalities here yet. For a whole country, only visited ones are listed."
+                      : "For a whole country, only visited municipalities are listed.") + open
     }
 
     /// Заголовок списка: «Regions», «Departments», «Municipalities»…
@@ -282,6 +300,14 @@ struct AreasStatusLine: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
+            // Страна качается (из списка стран или по нажатию на карте) — видно и здесь.
+            ForEach(areas.downloading.sorted(), id: \.self) { code in
+                Text("Downloading \(areas.countryName(code))…").foregroundStyle(.secondary)
+            }
+            ForEach(areas.downloadErrors.keys.sorted(), id: \.self) { code in
+                Text("Couldn't download \(areas.countryName(code)). \(areas.downloadErrors[code] ?? "")")
+                    .foregroundStyle(.red)
+            }
             switch areas.status {
             case .loading:
                 // Пока грузятся поездки, подготовка областей ещё не началась.
