@@ -42,16 +42,6 @@ enum MapBase {
     static let styleURL = URL(string: "https://tiles.openfreemap.org/styles/liberty")!
 }
 
-/// Куда повёрнута карта — для компаса в верхнем ряду (ContentView). Отдельный объект:
-/// при повороте карты обновляется только компас, а не весь экран.
-@Observable final class MapHeading {
-    var degrees: Double = 0                     // 0 — север сверху
-    @ObservationIgnored var resetNorth: (() -> Void)?
-
-    /// Карта повёрнута — компас нужен.
-    var isRotated: Bool { abs(degrees) > 0.5 && abs(degrees - 360) > 0.5 }
-}
-
 /// Высота панели снизу: от неё зависит, сколько места оставить камере.
 enum MapPanel: Equatable {
     case small, gapEdit, medium, large
@@ -72,7 +62,8 @@ struct MapScene {
     var gap: GapEdit? = nil             // пропуск, который сейчас восстанавливают
     var part: PartEdit? = nil           // часть поездки, которую сейчас правят
     var ferries = true                  // настройки: паромы
-    var relief = true                   // настройки: тени рельефа
+    var relief = true                   // настройки: тени рельефа (и цвет по высоте в виде Relief)
+    var appearance: MapAppearance = .standard   // настройки: вид карты (MapStyle.swift)
 
     /// Нарисовано то же самое (тысячи точек не сравниваем — только ключи).
     func looksSame(as other: MapScene) -> Bool {
@@ -80,7 +71,7 @@ struct MapScene {
             && focusedSegment == other.focusedSegment && mode == other.mode
             && focus?.id == other.focus?.id && areasKey == other.areasKey && style == other.style
             && gap?.mapKey == other.gap?.mapKey && part?.mapKey == other.part?.mapKey
-            && ferries == other.ferries && relief == other.relief
+            && ferries == other.ferries && relief == other.relief && appearance == other.appearance
     }
 }
 
@@ -93,7 +84,6 @@ struct MapLibreView: UIViewRepresentable {
     let onTap: (MapTap) -> Void
     let onGapGesture: (GapGesture) -> Void
     let onPartGesture: (PartGesture) -> Void
-    let heading: MapHeading
 
     func makeCoordinator() -> MapCoordinator { MapCoordinator() }
 
@@ -105,10 +95,9 @@ struct MapLibreView: UIViewRepresentable {
         // Постоянного значка «i» нет: подпись авторов карты показывает ContentView при запуске
         // (по правилам OSMF она может исчезнуть через 5 секунд), полный список — в «о приложении».
         view.attributionButton.isHidden = true
-        // Свой компас — в верхнем ряду, слева, как шестерёнка справа (ContentView); встроенный прячем.
-        view.compassView.compassVisibility = .hidden
-        heading.resetNorth = { [weak view] in view?.resetNorth() }
-        context.coordinator.heading = heading
+        // Родной компас — в верхнем ряду слева, напротив шестерёнки (появляется, когда карта повёрнута).
+        view.compassViewPosition = .topLeft
+        view.compassViewMargins = CGPoint(x: 17, y: 0)
         // Пока поездки грузятся — вся Италия.
         view.setCenter(CLLocationCoordinate2D(latitude: 42.5, longitude: 12.5), zoomLevel: 4.5, animated: false)
 
@@ -152,7 +141,6 @@ final class MapCoordinator: NSObject {
     var onTap: ((MapTap) -> Void)?
     var onGapGesture: ((GapGesture) -> Void)?
     var onPartGesture: ((PartGesture) -> Void)?
-    var heading: MapHeading?
 
     private var style: MLNStyle?
     private var scene: MapScene?
@@ -183,21 +171,37 @@ final class MapCoordinator: NSObject {
     }
     private var dragTarget: DragTarget?
     private var dragPartIndex: Int?     // где сейчас ручка части, пока её тащат (номер точки поездки)
+    private var appearance: MapAppearance = .standard   // вид карты, который загружен или грузится
 
     func update(scene: MapScene, camera: MapCameraTarget, panel: MapPanel) {
         self.scene = scene
         self.camera = camera
         self.panel = panel
+        if scene.appearance != appearance { switchAppearance(to: scene.appearance) }
         // Подложка ещё грузится — нарисуем и подлетим, когда загрузится.
         guard let style else { return }
         draw(scene, in: style)
         move(to: camera)
     }
 
+    /// Другой вид карты: готовим стиль (для Relief и Calm — файл с поправленной копией Liberty)
+    /// и загружаем; когда загрузится, styleLoaded нарисует всё наше заново.
+    private func switchAppearance(to wanted: MapAppearance) {
+        appearance = wanted
+        Task {
+            let url = await MapStyleBuilder.url(for: wanted.rawValue)
+            guard appearance == wanted, let mapView else { return }
+            style = nil                     // до загрузки нового стиля ничего не рисуем
+            mapView.styleURL = url
+        }
+    }
+
     fileprivate func styleLoaded(_ style: MLNStyle) {
         self.style = style
         BaseMapFixes.apply(to: style)
         MapLayers.add(to: style)
+        (style.layer(withIdentifier: MapLayers.relief) as? MLNHillshadeStyleLayer)?.hillshadeExaggeration =
+            NSExpression(forConstantValue: appearance.shadeStrength)
         drawnTracks = nil
         drawnSelection = nil
         drawnFocused = nil
@@ -278,6 +282,7 @@ final class MapCoordinator: NSObject {
             drawnOptions = options
             style.layer(withIdentifier: BaseMapFixes.ferries)?.isVisible = scene.ferries
             style.layer(withIdentifier: MapLayers.relief)?.isVisible = scene.relief
+            style.layer(withIdentifier: MapStyleBuilder.colorReliefID)?.isVisible = scene.relief
         }
 
         let look = "\(scene.mode)-\(scene.selectedID != nil)"
@@ -616,17 +621,6 @@ extension MapCoordinator: MLNMapViewDelegate {
     @objc(mapView:didFinishLoadingStyle:)
     func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
         styleLoaded(style)
-    }
-
-    /// Карту двигают или поворачивают — компас поворачивается вместе с ней.
-    @objc(mapViewRegionIsChanging:)
-    func mapViewRegionIsChanging(_ mapView: MLNMapView) {
-        if heading?.degrees != mapView.direction { heading?.degrees = mapView.direction }
-    }
-
-    @objc(mapView:regionDidChangeAnimated:)
-    func mapView(_ mapView: MLNMapView, regionDidChangeAnimated animated: Bool) {
-        if heading?.degrees != mapView.direction { heading?.degrees = mapView.direction }
     }
 }
 

@@ -13,7 +13,6 @@ struct ContentView: View {
     @State private var areas = AreaStore()
     @State private var mode: MapMode = .activities
     @State private var camera: MapCameraTarget = .home          // куда смотрит карта
-    @State private var heading = MapHeading()                   // поворот карты — для компаса
     @State private var selectedID: String?                       // выбранная поездка или nil
     @State private var focusedSegment: Int?                      // кусок, выбранный в хронологии
     @State private var ridesHere: [String]?                      // поездки под нажатием на карту
@@ -31,6 +30,8 @@ struct ContentView: View {
     @State private var showCredit = true                         // подпись авторов карты при запуске
     @AppStorage(MapSettings.ferries) private var showFerries = true
     @AppStorage(MapSettings.relief) private var showRelief = true
+    @AppStorage(MapSettings.solidPanels) private var solidPanels = true
+    @AppStorage(MapAppearance.key) private var appearance = MapAppearance.standard
 
     private let panelSmall: PresentationDetent = .height(110)
     private let panelGap: PresentationDetent = .height(250)
@@ -114,13 +115,13 @@ struct ContentView: View {
                                         gap: gapEdit,
                                         part: partEdit,
                                         ferries: showFerries,
-                                        relief: showRelief),
+                                        relief: showRelief,
+                                        appearance: appearance),
                         camera: camera,
                         panel: mapPanel,
                         onTap: handleTap,
                         onGapGesture: handleGapGesture,
-                        onPartGesture: handlePartGesture,
-                        heading: heading)
+                        onPartGesture: handlePartGesture)
             .equatable()
     }
 
@@ -138,15 +139,11 @@ struct ContentView: View {
         return panelHeight == .large ? .large : .medium
     }
 
-    /// Сверху: компас слева (только когда карта повёрнута), переключатель режимов посередине,
-    /// шестерёнка настроек справа. При запуске под шестерёнкой — подпись авторов карты.
+    /// Сверху: переключатель режимов посередине, шестерёнка настроек справа
+    /// (родной компас карты — слева в том же ряду, его ставит MapLibreView).
+    /// При запуске под шестерёнкой — подпись авторов карты.
     private var modePicker: some View {
         ZStack {
-            HStack {
-                CompassButton(heading: heading)
-                Spacer()
-            }
-            .padding(.leading, 8)
             Picker("Mode", selection: $mode) {
                 ForEach(MapMode.allCases) { item in
                     Text(item.title).tag(item)
@@ -154,18 +151,10 @@ struct ContentView: View {
             }
             .pickerStyle(.segmented)
             .frame(maxWidth: 240)
+            .modifier(SolidSurface(isOn: solidPanels, shape: Capsule(), padding: 3))
             HStack {
                 Spacer()
-                Button {
-                    showSettings = true
-                } label: {
-                    Image(systemName: "gearshape")
-                        .font(.body.weight(.semibold))
-                        .frame(width: 32, height: 32)
-                }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.circle)
-                .accessibilityLabel("Settings")
+                settingsButton
             }
             .padding(.trailing, 8)
         }
@@ -178,6 +167,36 @@ struct ContentView: View {
                     .padding(.trailing, 8)
                     .transition(.opacity)
             }
+        }
+    }
+
+    /// Шестерёнка: плотный белый кружок с тенью или стандартная (стекло) — опыт из настроек.
+    @ViewBuilder
+    private var settingsButton: some View {
+        if solidPanels {
+            Button {
+                showSettings = true
+            } label: {
+                Image(systemName: "gearshape")
+                    .font(.body.weight(.semibold))
+                    .frame(width: 40, height: 40)
+                    .background(Color(uiColor: .systemBackground), in: Circle())
+                    .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.tint)
+            .accessibilityLabel("Settings")
+        } else {
+            Button {
+                showSettings = true
+            } label: {
+                Image(systemName: "gearshape")
+                    .font(.body.weight(.semibold))
+                    .frame(width: 32, height: 32)
+            }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.circle)
+            .accessibilityLabel("Settings")
         }
     }
 
@@ -227,6 +246,8 @@ struct ContentView: View {
             SettingsSheet()
                 .environment(store)
         }
+        // Опыт: плотная панель вместо стекла.
+        .modifier(SolidPanel(isOn: solidPanels))
         // Карта под панелью нажимается, пока панель не выше половины экрана (а при правке пропуска — всегда).
         .presentationDetents(panelDetents, selection: $panelHeight)
         .presentationBackgroundInteraction(isEditingOnMap ? .enabled : .enabled(upThrough: .medium))
@@ -670,7 +691,6 @@ private struct MapLayer: View, Equatable {
     let onTap: (MapTap) -> Void
     let onGapGesture: (GapGesture) -> Void
     let onPartGesture: (PartGesture) -> Void
-    let heading: MapHeading
 
     /// Сравниваем только короткие признаки, а не тысячи точек.
     static func == (a: MapLayer, b: MapLayer) -> Bool {
@@ -679,31 +699,38 @@ private struct MapLayer: View, Equatable {
 
     var body: some View {
         MapLibreView(scene: scene, camera: camera, panel: panel, onTap: onTap,
-                     onGapGesture: onGapGesture, onPartGesture: onPartGesture, heading: heading)
+                     onGapGesture: onGapGesture, onPartGesture: onPartGesture)
             .ignoresSafeArea()
     }
 }
 
-/// Компас в верхнем ряду: появляется, только когда карта повёрнута; стрелка показывает на север,
-/// нажатие — север снова сверху.
-private struct CompassButton: View {
-    let heading: MapHeading
+/// Опыт «плотные панели»: однотонный фон с лёгкой тенью вместо стекла.
+private struct SolidSurface<S: Shape>: ViewModifier {
+    let isOn: Bool
+    let shape: S
+    let padding: CGFloat
 
-    var body: some View {
-        if heading.isRotated {
-            Button {
-                heading.resetNorth?()
-            } label: {
-                Image(systemName: "location.north.line.fill")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(.red)
-                    .rotationEffect(.degrees(-heading.degrees))
-                    .frame(width: 32, height: 32)
-            }
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.circle)
-            .accessibilityLabel("Compass, tap to turn north up")
-            .transition(.opacity)
+    func body(content: Content) -> some View {
+        if isOn {
+            content
+                .padding(padding)
+                .background(Color(uiColor: .systemBackground), in: shape)
+                .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
+        } else {
+            content
+        }
+    }
+}
+
+/// Опыт «плотные панели» для панели снизу: однотонный фон вместо стекла.
+private struct SolidPanel: ViewModifier {
+    let isOn: Bool
+
+    func body(content: Content) -> some View {
+        if isOn {
+            content.presentationBackground(Color(uiColor: .systemBackground))
+        } else {
+            content
         }
     }
 }

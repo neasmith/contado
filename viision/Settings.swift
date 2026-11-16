@@ -13,6 +13,7 @@ import SwiftUI
 enum MapSettings {
     static let ferries = "showFerries"      // паромы голубым пунктиром
     static let relief = "showRelief"        // тени рельефа
+    static let solidPanels = "solidPanels"  // опыт: плотные панели вместо стекла
 }
 
 struct SettingsSheet: View {
@@ -20,6 +21,8 @@ struct SettingsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage(MapSettings.ferries) private var showFerries = true
     @AppStorage(MapSettings.relief) private var showRelief = true
+    @AppStorage(MapSettings.solidPanels) private var solidPanels = true
+    @AppStorage(MapAppearance.key) private var appearance = MapAppearance.standard
 
     var body: some View {
         NavigationStack {
@@ -34,6 +37,18 @@ struct SettingsSheet: View {
                 Section("Map") {
                     Toggle("Ferry lines", isOn: $showFerries)
                     Toggle("Terrain shading", isOn: $showRelief)
+                }
+                // Опыты с оформлением: сравнить на телефоне и выбрать (docs/DESIGN-TODO.md).
+                Section {
+                    Picker("Map style", selection: $appearance) {
+                        ForEach(MapAppearance.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    Toggle("Solid panels", isOn: $solidPanels)
+                } header: {
+                    Text("Design experiments")
+                } footer: {
+                    Text("Relief: hills get darker the higher they are, peaks are labelled. Calm: fewer colours on the map. Solid panels: plain panels instead of glass.")
                 }
                 Section {
                     NavigationLink("About viision") {
