@@ -137,41 +137,18 @@ struct ContentView: View {
         return panelHeight == .large ? .large : .medium
     }
 
-    /// Сверху: шестерёнка настроек справа (родной компас карты — слева в том же ряду, его ставит
-    /// MapLibreView). Переключатель экранов — в панели снизу (PanelTabs).
-    /// При запуске под шестерёнкой — подпись авторов карты.
+    /// Сверху над картой ничего постоянного нет: компас (его ставит MapLibreView) — только когда карта
+    /// повёрнута, шестерёнка — в панели, в шапке Activities. При запуске справа — подпись авторов карты.
     private var topBar: some View {
         HStack {
             Spacer()
-            settingsButton
-        }
-        .padding(.trailing, 8)
-        .padding(.top, 8)
-        // Подпись — поверх карты, под строкой: место строки не меняется, когда подпись исчезает.
-        .overlay(alignment: .bottomTrailing) {
             if showCredit {
                 mapCredit
-                    .offset(y: 30)
-                    .padding(.trailing, 8)
                     .transition(.opacity)
             }
         }
-    }
-
-    /// Шестерёнка: плотный кружок с тенью (стекло выглядело дёшево).
-    private var settingsButton: some View {
-        Button {
-            showSettings = true
-        } label: {
-            Image(systemName: "gearshape")
-                .font(.body.weight(.semibold))
-                .frame(width: 40, height: 40)
-                .background(Color(uiColor: .systemBackground), in: Circle())
-                .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(.tint)
-        .accessibilityLabel("Settings")
+        .padding(.trailing, 12)
+        .padding(.top, 8)
     }
 
     /// Авторы карты: по правилам OSMF подпись видна, когда карта появляется, без нажатий,
@@ -208,11 +185,16 @@ struct ContentView: View {
                 VStack(spacing: 0) {
                     PanelTabs(mode: $mode)
                     TabView(selection: $mode) {
+                        // Каждый экран прижат к верху: на низкой панели не влезающее уходит вниз,
+                        // за край, а не срезается сверху под вкладками.
                         CalendarPanel(period: $period, onOpenRide: openFromCalendar)
+                            .frame(maxHeight: .infinity, alignment: .top)
                             .tag(MapMode.calendar)
                         activitiesPanel
+                            .frame(maxHeight: .infinity, alignment: .top)
                             .tag(MapMode.activities)
                         PlacesPanel()
+                            .frame(maxHeight: .infinity, alignment: .top)
                             .tag(MapMode.places)
                     }
                     .tabViewStyle(.page(indexDisplayMode: .never))
@@ -242,6 +224,7 @@ struct ContentView: View {
                         onRestoreGap: restoreOneGap, onRestoreAllGaps: restoreAllGaps,
                         onEditPart: startPartEdit,
                         onOpenCalendar: openCalendar,
+                        onOpenSettings: { showSettings = true },
                         onCloseRidesHere: { ridesHere = nil })
     }
 

@@ -24,6 +24,7 @@ struct ActivitiesPanel: View {
     let onRestoreAllGaps: () -> Void  // «Restore N GPS gaps»: все пропуски поездки подряд
     let onEditPart: (Int?) -> Void    // править часть поездки (кусок номер N или часть в середине)
     let onOpenCalendar: (Date?) -> Void   // перелистнуть на календарь (с месяцем — сразу на него)
+    let onOpenSettings: () -> Void    // шестерёнка — настройки
     let onCloseRidesHere: () -> Void  // «назад» из списка «Rides here»
 
     var body: some View {
@@ -102,21 +103,32 @@ struct ActivitiesPanel: View {
         let filtered = gapsOnly && !withGaps.isEmpty
         let shown = filtered ? withGaps : store.tracks
         return VStack(spacing: 0) {
-            HStack {
+            // Слева — поездки: сколько всего и «+» добавить, одной строкой.
+            // Справа, отдельно, — шестерёнка настроек.
+            HStack(spacing: 10) {
                 // Название экрана — во вкладках над панелью; здесь — сколько всего.
                 Text(store.tracks.isEmpty ? "No activities yet" : totals)
                     .font(.headline)
-                Spacer()
-                if store.isBusy || store.isSyncing { ProgressView() }
                 Button {
                     showImporter = true
                 } label: {
                     Image(systemName: "plus")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 26, height: 26)
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.circle)
+                .accessibilityLabel("Add GPX files")
+                Spacer()
+                if store.isBusy || store.isSyncing { ProgressView() }
+                Button(action: onOpenSettings) {
+                    Image(systemName: "gearshape")
                         .font(.title3.weight(.semibold))
                         .frame(width: 32, height: 32)
                 }
                 .buttonStyle(.bordered)
                 .buttonBorderShape(.circle)
+                .accessibilityLabel("Settings")
             }
             .padding(.horizontal, 20)
             .padding(.top, 10)
