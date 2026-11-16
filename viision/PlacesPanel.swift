@@ -36,8 +36,8 @@ struct PlacesPanel: View {
             await areas.loadCatalog()
             await areas.countRidesByCountry(tracks: store.tracks)
         }
-        // Список стран — на весь экран, как настройки.
-        .fullScreenCover(isPresented: $showCountries) {
+        // Список стран — обычным окном снизу: сверху видно полоску карты (neasmith, 16.11).
+        .sheet(isPresented: $showCountries) {
             CountriesSheet()
                 .environment(store)
                 .environment(areas)
