@@ -12,13 +12,15 @@ struct PlacesPanel: View {
         // начало экрана (раньше шапка стояла над списком и на низкой панели срезалась сверху).
         List {
             header
-                .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 8, trailing: 20))
+                .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 10, trailing: 20))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             if let focus = areas.placeFocus {
                 parts(for: focus)
             }
         }
+        // Обычный список, как в Activities: без «карточек» и их отступов, шапка ровно по краю.
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
         // Запуск подсчёта, когда поездки загрузились или их стало больше/меньше.
         .task(id: "\(store.isBusy)-\(store.tracks.count)") {
@@ -29,19 +31,28 @@ struct PlacesPanel: View {
 
     // MARK: - Шапка
 
+    /// Шапка: на опущенной панели первыми видны цифры (коммуны, провинции, регионы, поездки).
+    /// Глубже Италии над ними — одна строка «‹ Emilia-Romagna · Province of Bologna»: назад и где ты.
     private var header: some View {
         VStack(alignment: .leading, spacing: 4) {
             if let focus = areas.placeFocus {
                 if let parent = areas.parent(of: focus) {
-                    Button {
-                        areas.setPlaceFocus(parent)
-                    } label: {
-                        Label(parent.displayName, systemImage: "chevron.left")
-                            .font(.subheadline)
+                    HStack(spacing: 6) {
+                        Button {
+                            areas.setPlaceFocus(parent)
+                        } label: {
+                            Label(parent.displayName, systemImage: "chevron.left")
+                                .font(.subheadline)
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(.borderless)       // в строке списка нажимается только сама кнопка
+                        Text("·").foregroundStyle(.tertiary)
+                        Text(focus.displayName)
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
                     }
-                    .buttonStyle(.borderless)       // в строке списка нажимается только сама кнопка
+                    .padding(.bottom, 2)
                 }
-                Text(focus.displayName).font(.title2.bold())
                 summary(for: focus)
                 groupingPicker(for: focus)
             }

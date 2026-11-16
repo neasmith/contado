@@ -140,23 +140,24 @@ struct ActivitiesPanel: View {
                         .font(.footnote)
                         .foregroundStyle(.orange)
                 }
-                // Где ещё есть пропуски: одним нажатием — только такие поездки, и обратно.
-                if !withGaps.isEmpty {
-                    Button {
-                        gapsOnly = !filtered
-                    } label: {
-                        Label(filtered ? "Show all activities" : gapsTitle(withGaps.count),
-                              systemImage: filtered ? "list.bullet" : "antenna.radiowaves.left.and.right.slash")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.orange)
-                    }
-                }
                 // Обзор: этот месяц, месяцы за год, последняя поездка, коммуны (Overview.swift).
                 // На половине экрана видно как раз его, ниже — все поездки.
                 if !filtered && !store.tracks.isEmpty {
                     ActivityOverview(onSelect: onSelect, onOpenMonth: { onOpenCalendar($0) })
                 }
                 Section {
+                    // Где ещё есть пропуски — сразу под «All activities»: одним нажатием только такие
+                    // поездки, и обратно.
+                    if !withGaps.isEmpty {
+                        Button {
+                            gapsOnly = !filtered
+                        } label: {
+                            Label(filtered ? "Show all activities" : gapsTitle(withGaps.count),
+                                  systemImage: filtered ? "list.bullet" : "antenna.radiowaves.left.and.right.slash")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.orange)
+                        }
+                    }
                     ForEach(shown) { track in
                         Button {
                             onSelect(track)
