@@ -45,7 +45,7 @@ struct SettingsSheet: View {
                     Text("Relief: a darker map where hills get darker the higher they are, with sharper slopes and labelled peaks.")
                 }
                 Section {
-                    NavigationLink("About viision") {
+                    NavigationLink("About Contado") {
                         AboutPage()
                     }
                 }
@@ -74,7 +74,7 @@ struct AboutPage: View {
         Form {
             Section {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("viision").font(.title2.bold())
+                    Text("Contado").font(.title2.bold())
                     Text("A personal atlas of your rides: every ride on one map, the gaps filled in, and the places you have been.")
                         .foregroundStyle(.secondary)
                 }
@@ -115,7 +115,7 @@ struct AboutPage: View {
             }
 
             Section {
-                Text("Komoot is a trademark of komoot GmbH. viision is not affiliated with or endorsed by Komoot.")
+                Text("Komoot is a trademark of komoot GmbH. Contado is not affiliated with or endorsed by Komoot.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }

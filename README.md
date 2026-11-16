@@ -1,11 +1,14 @@
-# viision
+# Contado
 
 **A personal atlas of your rides.** All your rides on one map, the GPS gaps filled in,
 and the places you have been — municipalities, provinces, regions and countries.
 
-viision is an iPhone app. Everything it knows about you stays on your phone.
+*Contado* is Italian for the land around a town: in the Middle Ages, every comune had its own.
+Yours is everywhere you have ridden.
 
-> viision is a working name. The app is in development and not on the App Store yet.
+Contado is an iPhone app. Everything it knows about you stays on your phone.
+
+> The app is in development and not on the App Store yet.
 
 <p>
   <img src="docs/screenshots/map.jpg" width="200" alt="All rides on one map">
@@ -62,7 +65,7 @@ The plan is in [`docs/ROADMAP.md`](docs/ROADMAP.md) (in Russian).
 
 Requirements: Xcode 26, an iPhone with iOS 26.2 or later.
 
-1. Open `viision.xcodeproj`.
+1. Open `viision.xcodeproj` (the project keeps its old working name).
 2. In Signing & Capabilities, choose your team.
 3. Run on your iPhone. Xcode downloads the one dependency, MapLibre Native, by itself.
 
@@ -86,7 +89,7 @@ SwiftUI and MapLibre Native. No paid services and no API keys.
 - Routes for gaps: [OSRM by FOSSGIS](https://routing.openstreetmap.de/about.html)
 - OpenStreetMap extracts: [Geofabrik](https://download.geofabrik.de)
 
-Komoot is a trademark of komoot GmbH. viision is not affiliated with or endorsed by Komoot.
+Komoot is a trademark of komoot GmbH. Contado is not affiliated with or endorsed by Komoot.
 
 ## License
 
