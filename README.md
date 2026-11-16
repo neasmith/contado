@@ -7,6 +7,17 @@ viision is an iPhone app. Everything it knows about you stays on your phone.
 
 > viision is a working name. The app is in development and not on the App Store yet.
 
+<p>
+  <img src="docs/screenshots/map.jpg" width="200" alt="All rides on one map">
+  <img src="docs/screenshots/activities.jpg" width="200" alt="Activities: this month and the last 12 months">
+  <img src="docs/screenshots/calendar-month.jpg" width="200" alt="Calendar: a month and its rides on the map">
+</p>
+<p>
+  <img src="docs/screenshots/calendar-year.jpg" width="200" alt="Calendar: a year">
+  <img src="docs/screenshots/places-countries.jpg" width="200" alt="Places: your countries">
+  <img src="docs/screenshots/places-italy.jpg" width="200" alt="Places: visited regions of Italy">
+</p>
+
 ## What it does
 
 - **All your rides on one map.** Rides sync from Komoot or come in as GPX files
