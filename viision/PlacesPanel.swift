@@ -143,7 +143,7 @@ struct PlacesPanel: View {
                 .foregroundStyle(.secondary)
         } else {
             if let comuni = areas.partStats(of: focus, .comuni) {
-                Text(statsText(comuni, "municipalities")).font(.headline)
+                Text(statsText(comuni, areas.levelName(8, in: focus, plural: true).lowercased())).font(.headline)
             }
             ForEach([AreaStore.PlaceGrouping.provinces, .regions], id: \.self) { kind in
                 if let parts = areas.partStats(of: focus, kind) {
@@ -223,12 +223,14 @@ struct PlacesPanel: View {
     }
 
     /// «No visited municipalities here yet. Open a state or a district to see all of them.»
+    /// Слово — как в этой стране: в США «counties».
     private func onlyVisitedHint(_ focus: Region, empty: Bool) -> String {
+        let lowest = areas.levelName(8, in: focus, plural: true).lowercased()
         let kinds = areas.groupingOptions(of: focus).filter { $0 != .comuni }
             .map { "a " + areas.levelName($0.level, in: focus, plural: false).lowercased() }
         let open = kinds.isEmpty ? "" : " Open \(kinds.joined(separator: " or ")) to see all of them."
-        return (empty ? "No visited municipalities here yet. For a whole country, only visited ones are listed."
-                      : "For a whole country, only visited municipalities are listed.") + open
+        return (empty ? "No visited \(lowest) here yet. For a whole country, only visited ones are listed."
+                      : "For a whole country, only visited \(lowest) are listed.") + open
     }
 
     /// Заголовок списка: «Regions», «Departments», «Municipalities»…

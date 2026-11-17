@@ -167,15 +167,16 @@ import Observation
 
     // MARK: - Названия
 
-    /// Как называются области этого уровня в стране области: «Region», «Departments», «Municipality».
+    /// Как называются области этого уровня в стране области: «Region», «Departments», «Counties» (нижний
+    /// уровень в США). Нет названия в файле страны — общее: Regions, Provinces, Municipalities.
     func levelName(_ level: Int, in region: Region, plural: Bool) -> String {
-        if level == 8 { return plural ? "Municipalities" : "Municipality" }
         if level == 2 { return plural ? "Countries" : "Country" }
         let names = countryCode(of: region).flatMap { indexes[$0]?.levelNames } ?? []
         if let name = names.first(where: { $0.level == level }) { return plural ? name.many : name.one }
         switch level {
         case 4: return plural ? "Regions" : "Region"
-        default: return plural ? "Provinces" : "Province"
+        case 6: return plural ? "Provinces" : "Province"
+        default: return plural ? "Municipalities" : "Municipality"
         }
     }
 

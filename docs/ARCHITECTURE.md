@@ -3,7 +3,8 @@
 Приложение называется Contado (16.11, раньше — рабочее «viision»). Внутри имя «viision» осталось там,
 где его менять нельзя или незачем: идентификатор приложения `neasmith.viision` (иначе iPhone сочтёт его
 другим приложением и данные останутся в старом), ключ Komoot в Keychain (`viision.komoot`), проект Xcode,
-репозитории `viision` и `viision-data` (из второго приложение качает страны).
+репозиторий `viision`. Репозиторий с картами переименован в `contado-data` (17.11); приложение качает
+страны по новому адресу, старый GitHub пока перенаправляет.
 
 Что из чего состоит, где лежит и как связано. Обновляется вместе с кодом.
 
@@ -12,9 +13,9 @@
 | Часть | Где | Что делает |
 |---|---|---|
 | Приложение | репозиторий `neasmith/viision` (закрытый), проект Xcode `~/viision` | всё, что на iPhone |
-| Данные карты | репозиторий `neasmith/viision-data` (открытый) | `countries.json` (какие страны и как они делятся), `build_country.py`, `build_catalog.py`, расписание `.github/workflows/build.yml` |
-| Сборка данных | GitHub Actions в `viision-data` | раз в месяц (и по кнопке Run workflow) собирает границы всех стран: одна задача на выгрузку Geofabrik, в конце — список стран |
-| Готовые файлы карты | `viision-data` → Releases → выпуск `maps` | `catalog.json` (список стран), `<код>-index.json`, `<код>-comuni.vpkg` у каждой страны. Старый выпуск `italy` больше не обновляется |
+| Данные карты | репозиторий `neasmith/contado-data` (открытый) | `countries.json` (исключения: как делятся страны, где уровни не угадываются сами, и названия уровней), `plan.py` (какие страны собирать), `build_country.py`, `build_catalog.py`, расписание `.github/workflows/build.yml` |
+| Сборка данных | GitHub Actions в `contado-data` | раз в месяц (и по кнопке Run workflow) собирает новые страны и шестую часть остальных: одна задача на выгрузку Geofabrik, в конце — список стран. Geofabrik не пустил — зеркало OpenStreetMap France |
+| Готовые файлы карты | `contado-data` → Releases → выпуск `maps` (198 стран) | `catalog.json` (список стран), `<код>-index.json`, `<код>-comuni.vpkg` у каждой страны. Старый выпуск `italy` больше не обновляется |
 | Источник карты | OpenStreetMap через Geofabrik (`<страна>-latest.osm.pbf`) | только административные границы |
 | Источник поездок | Komoot (синхронизация) и файлы GPX из Komoot / Strava | Komoot — через его внутренний API (api.komoot.de), как komootgpx; файлы — через «Файлы» |
 | Карта на экране | MapLibre Native (пакет `maplibre-gl-native-distribution` 6.31) | подложка — стиль Liberty от OpenFreeMap: бесплатно, без ключа. Поверх — две поправки (`BaseMapFixes`): дома под дорогами, паромы с приближения региона |
@@ -80,10 +81,10 @@ OpenStreetMap ─▶ Geofabrik ─▶ GitHub Actions: osmium tags-filter + build
 - `<код>-comuni.vpkg` — «VPKG» с одной записью вида 0: границы всех коммун, упрощённые до ~50 м.
 - «VARE» — области: номер, родитель, уровень, название, кольца контура. Читает `AreasCodec` (MapData.swift).
 
-Улицы (`province-<номер>.vpkg`, формат «VSTR») больше не собираются — код в истории viision-data.
+Улицы (`province-<номер>.vpkg`, формат «VSTR») больше не собираются — код в истории contado-data.
 Поменяли формат — меняем номер версии и в скрипте, и в приложении.
 
-Новая страна: viision-data → Actions → Build map data → Run workflow, в поле `probe` — путь Geofabrik
+Новая страна: contado-data → Actions → Build map data → Run workflow, в поле `probe` — путь Geofabrik
 (`europe/greece`); в журнале видно, какие уровни границ есть. Дописать страну в `countries.json`
 и запустить сборку с её кодом в поле `countries`.
 
@@ -134,7 +135,7 @@ MapLibre — только в `MapLibreView`. Слои создаются оди�
 1. План шага → согласие → Claude присылает файлы целиком.
 2. Файлы — в `~/viision/viision`, сборка на iPhone, проверка.
 3. Коммит в GitHub Desktop (`feat: …`, `fix: …`, по-английски) и **Push origin**.
-4. Данные карты обновляются сами раз в месяц. Вручную: viision-data → Actions → Build map data → Run workflow.
+4. Данные карты обновляются сами раз в месяц. Вручную: contado-data → Actions → Build map data → Run workflow.
 
 ## Первая версия: что делаем
 

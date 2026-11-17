@@ -2,7 +2,7 @@
 //  MapData.swift
 //  viision
 //
-//  Карты стран с GitHub (репозиторий viision-data, вкладка Releases, выпуск «maps»).
+//  Карты стран с GitHub (репозиторий contado-data, вкладка Releases, выпуск «maps»).
 //  Их раз в месяц сам собирает build_country.py из свежих выгрузок OpenStreetMap.
 //    catalog.json          — список стран: название, размер, сколько коммун, грубый контур
 //    <код>-index.json      — общий файл страны: все её области и контуры регионов и провинций
@@ -109,13 +109,13 @@ nonisolated enum MapError: LocalizedError {
         switch self {
         case .http(let code): return "Download failed (error \(code)). Try again later."
         case .broken(let name): return "The file \(name) is damaged. Try again."
-        case .outdated: return "The map data on GitHub is in an old format. Run the build in viision-data again."
+        case .outdated: return "The map data on GitHub is in an old format. Run the build in contado-data again."
         }
     }
 }
 
 nonisolated enum MapFiles {
-    static let baseURL = URL(string: "https://github.com/neasmith/viision-data/releases/download/maps/")!
+    static let baseURL = URL(string: "https://github.com/neasmith/contado-data/releases/download/maps/")!
     static let catalogName = "catalog.json"
 
     static var folder: URL { URL.documentsDirectory.appending(path: "Maps", directoryHint: .isDirectory) }

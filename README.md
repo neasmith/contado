@@ -31,8 +31,8 @@ Contado is an iPhone app. Everything it knows about you stays on your phone.
 - **Calendar and stats.** Any month or year: distance by bike and on foot, moving time,
   elevation gain, the longest ride, and how many new municipalities you visited.
 - **Places.** Download the countries you ride in and see which municipalities, provinces and regions
-  you have visited. 22 European countries are available; their borders are rebuilt every month
-  from OpenStreetMap.
+  you have visited. Every country is available; borders come from OpenStreetMap and are rebuilt
+  twice a year.
 - **Ride names that work offline.** "Bologna → Imola", made from your downloaded municipality borders.
 - **Two map styles.** Standard and Relief, a darker map with terrain shading and labelled peaks.
 
@@ -67,7 +67,7 @@ Requirements: Xcode 26, an iPhone with iOS 26.2 or later.
 3. Run on your iPhone. Xcode downloads the one dependency, MapLibre Native, by itself.
 
 Country borders come from the public repository
-[neasmith/viision-data](https://github.com/neasmith/viision-data), which builds them from OpenStreetMap.
+[neasmith/contado-data](https://github.com/neasmith/contado-data), which builds them from OpenStreetMap.
 
 ## How it is made
 

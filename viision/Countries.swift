@@ -4,7 +4,8 @@
 //
 //  Список стран (как в Organic Maps): человек сам выбирает, какие страны скачать.
 //  Сверху — скачанные (обновить, удалить свайпом), потом страны, где уже есть твои поездки,
-//  потом все остальные. Страна качается целиком: общий файл и границы коммун, несколько мегабайт.
+//  потом все остальные (их почти 200 — есть поиск). Страна качается целиком: общий файл и границы
+//  коммун, от сотни килобайт до 15 МБ.
 //
 
 import SwiftUI
@@ -13,13 +14,20 @@ struct CountriesSheet: View {
     @Environment(TrackStore.self) private var store
     @Environment(AreaStore.self) private var areas
     @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
 
     private var catalog: [CatalogCountry] { areas.catalog?.countries ?? [] }
+
+    /// Подходит ли страна под поиск: по названию («ital», «Côte» без точек над буквами тоже) или по коду («IT»).
+    private func matches(_ name: String, _ code: String) -> Bool {
+        let text = query.trimmingCharacters(in: .whitespaces)
+        return text.isEmpty || name.localizedStandardContains(text) || code.caseInsensitiveCompare(text) == .orderedSame
+    }
 
     var body: some View {
         NavigationStack {
             List {
-                let installed = areas.installed
+                let installed = areas.installed.filter { matches(name(of: $0), $0) }
                 if catalog.isEmpty, !installed.isEmpty, let error = areas.catalogError {
                     Section {
                         Text(error).font(.footnote).foregroundStyle(.secondary)
@@ -38,7 +46,7 @@ struct CountriesSheet: View {
                         }
                     }
                 }
-                let available = catalog.filter { !installed.contains($0.code) }
+                let available = catalog.filter { !areas.installed.contains($0.code) && matches($0.name, $0.code) }
                 let withRides = available
                     .filter { (areas.ridesByCountry[$0.code] ?? 0) > 0 }
                     .sorted { (areas.ridesByCountry[$0.code] ?? 0) > (areas.ridesByCountry[$1.code] ?? 0) }
@@ -58,6 +66,7 @@ struct CountriesSheet: View {
                     }
                 }
             }
+            .searchable(text: $query, prompt: "Search countries")
             .overlay {
                 // Пусто совсем (ни списка, ни скачанных стран) — ошибка или ожидание на весь экран.
                 if catalog.isEmpty && areas.installed.isEmpty {
@@ -72,6 +81,9 @@ struct CountriesSheet: View {
                     } else {
                         ProgressView()
                     }
+                } else if !query.isEmpty && !catalog.contains(where: { matches($0.name, $0.code) })
+                            && !areas.installed.contains(where: { matches(name(of: $0), $0) }) {
+                    ContentUnavailableView.search(text: query)
                 }
             }
             .navigationTitle("Countries")
