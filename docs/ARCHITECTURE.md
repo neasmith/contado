@@ -110,7 +110,7 @@ OpenStreetMap ─▶ Geofabrik ─▶ GitHub Actions: osmium tags-filter + build
 | `GapEditCard.swift` | правка пропуска на экране: что правится (`GapEdit`) и карточка Save / Cancel / Undo |
 | `RideEdits.swift` | правки поездки (`RideEdits`, файл `edits.json`): какие точки остаются и что передать анализу |
 | `Recorder.swift` | запись поездки (`RideRecorder`): места от iOS только между Record и Stop, в фоне — через `CLBackgroundActivitySession`; точки сразу в `recording.csv`; в конце — GPX |
-| `RecordingCard.swift` | карточка в панели, пока идёт запись: время, скорость, расстояние, Stop (сохранить или выбросить) |
+| `RecordingCard.swift` | опущенная панель, пока идёт запись: время, скорость, расстояние (Stop — над панелью, на месте Record) |
 | `RideEditCard.swift` | правка части поездки на экране: выбранная часть (`PartEdit`) и карточка Type / Redraw route / Trim |
 | `CalendarPanel.swift` | календарь в панели Activities: сетка месяца, столбики года, итоги (км по видам, время, набор высоты, коммуны и новые коммуны), поездки |
 | `Overview.swift` | обзор сверху в панели Activities: этот месяц и сравнение с прошлым, месяцы за год, последняя поездка, коммуны |

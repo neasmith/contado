@@ -16,9 +16,7 @@ struct ContentView: View {
     @State private var selectedID: String?                       // выбранная поездка или nil
     @State private var focusedSegment: Int?                      // кусок, выбранный в хронологии
     @State private var ridesHere: [String]?                      // поездки под нажатием на карту
-    // При запуске панель опущена: главное — карта. Идёт запись (продолжилась после перезапуска) — карточка записи.
-    @State private var panelHeight: PresentationDetent = RideRecorder.shared.isRecording
-        ? .height(ContentView.recordHeight) : .height(130)
+    @State private var panelHeight: PresentationDetent = .height(130)   // при запуске опущена: главное — карта
     @State private var gapEdit: GapEdit?                         // пропуск, который сейчас восстанавливают
     @State private var gapRouting: Task<Void, Never>?            // текущий запрос пути для пропуска
     @State private var panelBeforeGap: PresentationDetent = .medium      // высота панели до правки на карте
@@ -34,15 +32,14 @@ struct ContentView: View {
     @State private var isSavingRecording = false                 // запись сохраняется как поездка
     @State private var recordingProblem: String?                 // почему запись не сохранилась
     @State private var locationOff = false                       // нажали Record, а геопозиция выключена
+    @State private var askStop = false                           // нажали Stop: сохранить или выбросить
     @State private var panelFrame = PanelFrame()                 // где стоит опущенная панель — над ней Record
     @AppStorage(MapSettings.ferries) private var showFerries = true
     @AppStorage(MapSettings.relief) private var showRelief = true
     @AppStorage(MapAppearance.key) private var appearance = MapAppearance.standard
 
-    private static let recordHeight: CGFloat = 210
     private let panelSmall: PresentationDetent = .height(130)
     private let panelGap: PresentationDetent = .height(250)
-    private let panelRecord: PresentationDetent = .height(ContentView.recordHeight)
 
     // Экран собран из двух частей: одна длинная цепочка модификаторов слишком тяжела для компилятора.
     var body: some View {
@@ -154,9 +151,9 @@ struct ContentView: View {
     private var isEditingOnMap: Bool { gapEdit != nil || partEdit != nil }
 
     /// Пока правишь на карте — одна низкая высота: карта нужна, чтобы ставить и тащить точки.
-    /// Пока пишешь поездку — одна высота карточки записи.
+    /// Пока пишешь поездку — панель опущена и не поднимается: в ней только цифры записи.
     private var panelDetents: Set<PresentationDetent> {
-        if recorder.isRecording { return [panelRecord] }
+        if recorder.isRecording { return [panelSmall] }
         return isEditingOnMap ? [panelGap] : [panelSmall, .medium, .large]
     }
 
@@ -166,7 +163,6 @@ struct ContentView: View {
     private var mapPanel: MapPanel {
         if panelHeight == panelSmall { return .small }
         if panelHeight == panelGap { return .gapEdit }
-        if panelHeight == panelRecord { return .recording }
         return panelHeight == .large ? .large : .medium
     }
 
@@ -184,20 +180,15 @@ struct ContentView: View {
         .padding(.top, 8)
     }
 
-    /// Кнопка записи — над опущенной панелью, той же ширины. Стоит на месте: поднимаешь панель —
-    /// панель наезжает на кнопку и закрывает её. Пока пишешь или правишь на карте — кнопки нет.
+    /// Record и Stop — на одном месте: над опущенной панелью, той же ширины. Кнопка стоит на месте экрана:
+    /// поднимаешь панель — панель наезжает на кнопку и закрывает её. Пока правишь на карте — кнопки нет.
     private var recordButton: some View {
         GeometryReader { geometry in
-            if !recorder.isRecording, !isEditingOnMap, let panel = panelFrame.resting {
+            if !isEditingOnMap, let panel = panelFrame.resting {
                 let screen = geometry.frame(in: .global)
-                Button(action: startRecording) {
-                    Label("Record", systemImage: "record.circle")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity)
+                Group {
+                    if recorder.isRecording { stopButton } else { startButton }
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .tint(.red)
                 // Ширина панели; если панель во всю ширину экрана — с полями по краям.
                 .frame(width: min(panel.width, screen.width - 32))
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
@@ -206,6 +197,34 @@ struct ContentView: View {
             }
         }
         .ignoresSafeArea()
+    }
+
+    /// Record — красная. Stop — наоборот: белая с красным, квадрат вместо круга (как в Диктофоне).
+    private var startButton: some View {
+        Button(action: startRecording) {
+            Label("Record", systemImage: "record.circle")
+                .font(.headline)
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
+        .buttonBorderShape(.capsule)
+        .controlSize(.large)
+        .tint(.red)
+    }
+
+    private var stopButton: some View {
+        Button(action: stopTapped) {
+            Label("Stop", systemImage: "stop.fill")
+                .font(.headline)
+                .foregroundStyle(.red)
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
+        .buttonBorderShape(.capsule)
+        .controlSize(.large)
+        .tint(.white)
+        .overlay { Capsule().strokeBorder(.red, lineWidth: 1.5) }
+        .disabled(isSavingRecording)
     }
 
     /// Авторы карты: по правилам OSMF подпись видна, когда карта появляется, без нажатий,
@@ -229,10 +248,43 @@ struct ContentView: View {
     /// Пока открыта поездка, список «Rides here» или правка на карте — один экран, без перелистывания:
     /// случайный свайп не должен их закрыть.
     private var panel: some View {
+        panelContent
+            .environment(store)
+            .environment(areas)
+            // Нажали на карте на нескачанную страну. Вопрос — из панели: поверх открытой панели
+            // сама карта ничего показать не может.
+            .alert(offeredCountry.map { "Download \($0.name)?" } ?? "",
+                   isPresented: Binding(get: { offeredCountry != nil }, set: { if !$0 { offeredCountry = nil } }),
+                   presenting: offeredCountry) { country in
+                Button("Download") { areas.download(country.code) }
+                Button("Cancel", role: .cancel) {}
+            } message: { country in
+                Text("\(country.municipalities.formatted()) municipalities · "
+                     + ByteCountFormatter.string(fromByteCount: Int64(country.size), countStyle: .file))
+            }
+            // Настройки — на весь экран, без полоски карты сверху (два окна снизу сразу показать нельзя).
+            .fullScreenCover(isPresented: $showSettings) {
+                SettingsSheet()
+                    .environment(store)
+            }
+            // Плотная панель вместо стекла. По её фону видно, где стоит панель: над опущенной — кнопка Record.
+            .presentationBackground {
+                Color(uiColor: .systemBackground)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panelFrame.moved(to: $0) }
+            }
+            // Карта под панелью нажимается, пока панель не выше половины экрана (а при правке и записи — всегда).
+            .presentationDetents(panelDetents, selection: $panelHeight)
+            .presentationBackgroundInteraction(isPanelFixed ? .enabled : .enabled(upThrough: .medium))
+            .presentationDragIndicator(isPanelFixed ? .hidden : .visible)
+            .interactiveDismissDisabled()
+    }
+
+    /// Что внутри панели. Вопросы про запись — тоже отсюда: кнопки над панелью их показать не могут,
+    /// пока панель открыта поверх карты.
+    private var panelContent: some View {
         Group {
             if recorder.isRecording {
-                RecordingCard(recorder: recorder, isSaving: isSavingRecording, problem: recordingProblem,
-                              onSave: saveRecording, onDiscard: discardRecording)
+                RecordingCard(recorder: recorder, isSaving: isSavingRecording, problem: recordingProblem)
             } else if let gapEdit {
                 GapEditCard(edit: gapEdit, progress: gapProgress, onSave: saveGap,
                             onSkip: skipGap,
@@ -268,34 +320,12 @@ struct ContentView: View {
         } message: {
             Text("To record a ride, allow Contado to use your location.")
         }
-        .environment(store)
-        .environment(areas)
-        // Нажали на карте на нескачанную страну. Вопрос — из панели: поверх открытой панели
-        // сама карта ничего показать не может.
-        .alert(offeredCountry.map { "Download \($0.name)?" } ?? "",
-               isPresented: Binding(get: { offeredCountry != nil }, set: { if !$0 { offeredCountry = nil } }),
-               presenting: offeredCountry) { country in
-            Button("Download") { areas.download(country.code) }
-            Button("Cancel", role: .cancel) {}
-        } message: { country in
-            Text("\(country.municipalities.formatted()) municipalities · "
-                 + ByteCountFormatter.string(fromByteCount: Int64(country.size), countStyle: .file))
+        // Нажали Stop.
+        .confirmationDialog("Stop recording?", isPresented: $askStop, titleVisibility: .visible) {
+            Button("Save ride", action: saveRecording)
+            Button("Discard", role: .destructive, action: discardRecording)
+            Button("Keep recording", role: .cancel) {}
         }
-        // Настройки — на весь экран, без полоски карты сверху (два окна снизу сразу показать нельзя).
-        .fullScreenCover(isPresented: $showSettings) {
-            SettingsSheet()
-                .environment(store)
-        }
-        // Плотная панель вместо стекла. По её фону видно, где стоит панель: над опущенной — кнопка Record.
-        .presentationBackground {
-            Color(uiColor: .systemBackground)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panelFrame.moved(to: $0) }
-        }
-        // Карта под панелью нажимается, пока панель не выше половины экрана (а при правке и записи — всегда).
-        .presentationDetents(panelDetents, selection: $panelHeight)
-        .presentationBackgroundInteraction(isPanelFixed ? .enabled : .enabled(upThrough: .medium))
-        .presentationDragIndicator(isPanelFixed ? .hidden : .visible)
-        .interactiveDismissDisabled()
     }
 
     private var activitiesPanel: some View {
@@ -510,7 +540,16 @@ struct ContentView: View {
         ridesHere = nil
         recordingProblem = nil
         mode = .activities
-        panelHeight = panelRecord
+        panelHeight = panelSmall
+    }
+
+    /// Stop: спрашиваем, сохранить или выбросить. Записать ничего не успели — просто выбрасываем.
+    private func stopTapped() {
+        if recorder.line.count < 2 {
+            discardRecording()
+        } else {
+            askStop = true
+        }
     }
 
     /// «Save ride»: запись становится обычной поездкой, как импорт GPX, и сразу открывается.

@@ -44,7 +44,7 @@ enum MapBase {
 
 /// Высота панели снизу: от неё зависит, сколько места оставить камере.
 enum MapPanel: Equatable {
-    case small, gapEdit, recording, medium, large
+    case small, gapEdit, medium, large
 }
 
 /// Всё, что нарисовано на карте. Ключи — короткие признаки, по ним видно, что изменилось.
@@ -311,8 +311,15 @@ final class MapCoordinator: NSObject {
 
         let recordingCount = scene.recording?.count ?? -1
         if drawnRecording != recordingCount {
+            let before = drawnRecording ?? -1
             drawnRecording = recordingCount
             set(MapLayers.recording, MapShapes.recording(scene.recording ?? []), in: style)
+            // Первая точка записи (или запись продолжилась после перезапуска) — сразу к ней, крупно;
+            // дальше карта следует за синей точкой сама.
+            if before < 1, let last = scene.recording?.last, let mapView {
+                mapView.setCenter(Self.coordinate(last), zoomLevel: max(mapView.zoomLevel, 15), animated: false)
+                mapView.userTrackingMode = .follow
+            }
         }
 
         let areas = "\(scene.mode)-\(scene.areasKey)"
@@ -622,7 +629,6 @@ final class MapCoordinator: NSObject {
         switch panel {
         case .small: bottom = 130 + 24 + 60         // над опущенной панелью ещё кнопка Record
         case .gapEdit: bottom = 250 + 24
-        case .recording: bottom = 210 + 24
         case .medium, .large: bottom = height * 0.5 + 16
         }
         // На маленьком экране оставляем карте хотя бы 120 точек.

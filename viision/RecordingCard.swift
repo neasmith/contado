@@ -2,8 +2,8 @@
 //  RecordingCard.swift
 //  viision
 //
-//  Панель снизу, пока идёт запись: время, скорость, расстояние и Stop во всю ширину.
-//  Stop спрашивает, сохранить запись или выбросить (если записать ничего не успели — просто выбрасывает).
+//  Опущенная панель, пока идёт запись: время, скорость, расстояние — той же высоты, что обычная панель.
+//  Stop — над панелью, на месте Record (ContentView).
 //
 
 import SwiftUI
@@ -12,12 +12,9 @@ struct RecordingCard: View {
     let recorder: RideRecorder
     let isSaving: Bool
     let problem: String?                // запись не сохранилась — почему
-    let onSave: () -> Void
-    let onDiscard: () -> Void
-    @State private var askStop = false
 
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 6) {
             // Время идёт и без новых точек — обновляем раз в секунду.
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 HStack(alignment: .top, spacing: 0) {
@@ -31,29 +28,14 @@ struct RecordingCard: View {
                 Text(note)
                     .font(.footnote)
                     .foregroundStyle(isWarning ? Color.orange : Color.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                     .frame(maxWidth: .infinity)
                     .onTapGesture {
                         if recorder.isDenied || (recorder.isApproximate && recorder.line.isEmpty) {
                             RideRecorder.openSettings()
                         }
                     }
-            }
-
-            Button {
-                if recorder.line.count < 2 { onDiscard() } else { askStop = true }
-            } label: {
-                Text("Stop")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .tint(.red)
-            .disabled(isSaving)
-            .confirmationDialog("Stop recording?", isPresented: $askStop, titleVisibility: .visible) {
-                Button("Save ride", action: onSave)
-                Button("Discard", role: .destructive, action: onDiscard)
-                Button("Keep recording", role: .cancel) {}
             }
         }
         .padding(.horizontal, 20)
