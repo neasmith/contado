@@ -44,32 +44,9 @@ struct ContentView: View {
     private let panelGap: PresentationDetent = .height(250)
     private let panelRecord: PresentationDetent = .height(ContentView.recordHeight)
 
+    // Экран собран из двух частей: одна длинная цепочка модификаторов слишком тяжела для компилятора.
     var body: some View {
-        mapLayer
-            .overlay { recordButton }
-            .safeAreaInset(edge: .top) { topBar }
-            .sheet(isPresented: .constant(true)) { panel }
-            .task { await store.load() }
-            // Кнопка Record встаёт над панелью, только когда панель опущена.
-            .onChange(of: panelHeight, initial: true) {
-                panelFrame.isSmall = panelHeight == panelSmall
-            }
-            // Перелистнули панель на другой экран: снимаем выбор поездки и ставим камеру под новый экран.
-            // Поездка остаётся, только если перешли в Activities ради неё (из календаря).
-            .onChange(of: mode) {
-                if gapEdit != nil { finishGapEdit() }
-                if partEdit != nil { finishPartEdit() }
-                if mode != .activities {
-                    selectedID = nil
-                    focusedSegment = nil
-                    ridesHere = nil
-                }
-                if selectedID == nil { resetCamera() }
-            }
-            // В календаре выбрали другой месяц, год или день — камера на его поездки.
-            .onChange(of: period) {
-                if mode == .calendar && selectedID == nil { camera = overviewCamera }
-            }
+        screen
             // Выбрали другую область — камера летит туда.
             .onChange(of: areas.placeFocusID) {
                 if mode == .places { resetCamera() }
@@ -115,6 +92,35 @@ struct ContentView: View {
     }
 
     // MARK: - Части экрана
+
+    /// Карта, кнопка записи, подпись сверху и панель снизу — и что меняется, когда панель листают.
+    private var screen: some View {
+        mapLayer
+            .overlay { recordButton }
+            .safeAreaInset(edge: .top) { topBar }
+            .sheet(isPresented: .constant(true)) { panel }
+            .task { await store.load() }
+            // Кнопка Record встаёт над панелью, только когда панель опущена.
+            .onChange(of: panelHeight, initial: true) {
+                panelFrame.isSmall = panelHeight == panelSmall
+            }
+            // Перелистнули панель на другой экран: снимаем выбор поездки и ставим камеру под новый экран.
+            // Поездка остаётся, только если перешли в Activities ради неё (из календаря).
+            .onChange(of: mode) {
+                if gapEdit != nil { finishGapEdit() }
+                if partEdit != nil { finishPartEdit() }
+                if mode != .activities {
+                    selectedID = nil
+                    focusedSegment = nil
+                    ridesHere = nil
+                }
+                if selectedID == nil { resetCamera() }
+            }
+            // В календаре выбрали другой месяц, год или день — камера на его поездки.
+            .onChange(of: period) {
+                if mode == .calendar && selectedID == nil { camera = overviewCamera }
+            }
+    }
 
     /// Карта — отдельный кусок экрана. Она обновляется, только когда меняется то,
     /// что на ней нарисовано, или камера, а не при каждом движении панели.
