@@ -44,7 +44,7 @@ enum MapBase {
 
 /// Высота панели снизу: от неё зависит, сколько места оставить камере.
 enum MapPanel: Equatable {
-    case small, gapEdit, medium, large
+    case small, gapEdit, recording, medium, large
 }
 
 /// Всё, что нарисовано на карте. Ключи — короткие признаки, по ним видно, что изменилось.
@@ -64,6 +64,7 @@ struct MapScene {
     var ferries = true                  // настройки: паромы
     var relief = true                   // настройки: тени рельефа (и цвет по высоте в виде Relief)
     var appearance: MapAppearance = .standard   // настройки: вид карты (MapStyle.swift)
+    var recording: [GeoPoint]? = nil    // идущая запись (nil — не пишем): линия и «я здесь» (Recorder.swift)
 
     /// Нарисовано то же самое (тысячи точек не сравниваем — только ключи).
     func looksSame(as other: MapScene) -> Bool {
@@ -72,6 +73,7 @@ struct MapScene {
             && focus?.id == other.focus?.id && areasKey == other.areasKey && style == other.style
             && gap?.mapKey == other.gap?.mapKey && part?.mapKey == other.part?.mapKey
             && ferries == other.ferries && relief == other.relief && appearance == other.appearance
+            && recording?.count == other.recording?.count
     }
 }
 
@@ -157,6 +159,8 @@ final class MapCoordinator: NSObject {
     private var drawnGap: String?
     private var drawnPart: String?
     private var drawnOptions: String?
+    private var drawnRecording: Int?
+    private var isFollowing = false      // идёт запись: карта следует за тобой, камеру не трогаем
     private var movedCameraID: UUID?
     private var hasMoved = false
 
@@ -178,10 +182,21 @@ final class MapCoordinator: NSObject {
         self.camera = camera
         self.panel = panel
         if scene.appearance != appearance { switchAppearance(to: scene.appearance) }
+        // Сначала запись: пока она идёт, камеру не двигаем; кончилась — можно сразу подлететь к поездке.
+        follow(recording: scene.recording != nil)
         // Подложка ещё грузится — нарисуем и подлетим, когда загрузится.
         guard let style else { return }
         draw(scene, in: style)
         move(to: camera)
+    }
+
+    /// Пока идёт запись — синяя точка «я здесь», и карта следует за ней (сдвинешь карту пальцем — перестанет).
+    /// Синюю точку рисует сама MapLibre: она берёт место у iOS, только пока открыт экран.
+    private func follow(recording: Bool) {
+        guard recording != isFollowing, let mapView else { return }
+        isFollowing = recording
+        mapView.showsUserLocation = recording
+        mapView.userTrackingMode = recording ? .follow : .none
     }
 
     /// Другой вид карты: готовим стиль (для Relief и Calm — файл с поправленной копией Liberty)
@@ -211,6 +226,7 @@ final class MapCoordinator: NSObject {
         drawnGap = nil
         drawnPart = nil
         drawnOptions = nil
+        drawnRecording = nil
         if let scene { draw(scene, in: style) }
         if let camera { move(to: camera) }
     }
@@ -285,10 +301,18 @@ final class MapCoordinator: NSObject {
             style.layer(withIdentifier: MapStyleBuilder.colorReliefID)?.isVisible = scene.relief
         }
 
-        let look = "\(scene.mode)-\(scene.selectedID != nil)"
+        // Идёт запись — остальные поездки серые, как при выбранной поездке: видно только записываемую.
+        let grey = scene.selectedID != nil || scene.recording != nil
+        let look = "\(scene.mode)-\(grey)"
         if drawnLook != look {
             drawnLook = look
-            MapLayers.styleTracks(in: style, mode: scene.mode, hasSelection: scene.selectedID != nil)
+            MapLayers.styleTracks(in: style, mode: scene.mode, hasSelection: grey)
+        }
+
+        let recordingCount = scene.recording?.count ?? -1
+        if drawnRecording != recordingCount {
+            drawnRecording = recordingCount
+            set(MapLayers.recording, MapShapes.recording(scene.recording ?? []), in: style)
         }
 
         let areas = "\(scene.mode)-\(scene.areasKey)"
@@ -573,7 +597,7 @@ final class MapCoordinator: NSObject {
     // MARK: Камера
 
     private func move(to target: MapCameraTarget) {
-        guard target.id != movedCameraID, let mapView, let scene else { return }
+        guard !isFollowing, target.id != movedCameraID, let mapView, let scene else { return }
         movedCameraID = target.id
         let wanted: GeoBox?
         switch target.kind {
@@ -596,8 +620,9 @@ final class MapCoordinator: NSObject {
         let top = view.safeAreaInsets.top + 56
         var bottom: CGFloat
         switch panel {
-        case .small: bottom = 130 + 24
+        case .small: bottom = 130 + 24 + 60         // над опущенной панелью ещё кнопка Record
         case .gapEdit: bottom = 250 + 24
+        case .recording: bottom = 210 + 24
         case .medium, .large: bottom = height * 0.5 + 16
         }
         // На маленьком экране оставляем карте хотя бы 120 точек.
@@ -629,7 +654,8 @@ extension MapCoordinator: MLNMapViewDelegate {
 /// Наши источники данных и слои на карте. Снизу вверх:
 /// (вода и леса подложки) → тени рельефа → (реки, дома, дороги подложки) → заливка областей → все поездки →
 /// границы областей → контур выбранной области → выбранная поездка → кусок из хронологии →
-/// путь-предложение для пропуска → (подписи подложки) → подписи областей → остановки → точки пропуска.
+/// путь-предложение для пропуска → идущая запись → (подписи подложки) → подписи областей → остановки →
+/// точки пропуска.
 /// Восстановленные пропуски — те же линии, но пунктиром (stroke = "restored").
 enum MapLayers {
     static let tracks = "v-tracks"
@@ -647,6 +673,7 @@ enum MapLayers {
     static let gapDrag = "v-gap-drag"
     static let part = "v-part"
     static let partHandles = "v-part-handles"
+    static let recording = "v-recording"
 
     /// Пунктир восстановленного: штрих и промежуток — в толщинах линии.
     private static let restoredDash = NSExpression(forConstantValue: [2, 1.5])
@@ -667,7 +694,7 @@ enum MapLayers {
 
         var sources: [String: MLNShapeSource] = [:]
         for id in [tracks, selected, focused, stops, stopFocus, areaFill, areaLine, areaFocus, areaLabels,
-                   gapRoute, gapDrag, gapPoints, part, partHandles] {
+                   gapRoute, gapDrag, gapPoints, part, partHandles, recording] {
             if let old = style.source(withIdentifier: id) as? MLNShapeSource {
                 sources[id] = old
             } else {
@@ -787,6 +814,17 @@ enum MapLayers {
             band.lineWidth = byZoom([5: 2, 14: 3, 17: 4])
             band.lineOpacity = NSExpression(forConstantValue: 0.8)
             insert(band)
+        }
+        if let source = sources[recording] {
+            // Идущая запись: красная линия на белой подложке, поверх поездок.
+            let casing = line("\(recording)-casing", source, strokes: nil)
+            casing.lineColor = NSExpression(forConstantValue: UIColor.white)
+            casing.lineWidth = byZoom([5: 6, 14: 10, 17: 14])
+            insert(casing)
+            let route = line(recording, source, strokes: nil)
+            route.lineColor = NSExpression(forConstantValue: UIColor.systemRed)
+            route.lineWidth = byZoom([5: 3.5, 14: 6, 17: 9])
+            insert(route)
         }
 
         if let source = sources[areaLabels] {
@@ -1048,6 +1086,13 @@ enum MapShapes {
             return feature
         }
         return MLNShapeCollectionFeature(shapes: features)
+    }
+
+    /// Идущая запись.
+    static func recording(_ points: [GeoPoint]) -> MLNShape {
+        guard points.count >= 2 else { return empty }
+        let coordinates = points.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
+        return MLNPolylineFeature(coordinates: coordinates, count: UInt(coordinates.count))
     }
 
     /// «Резинка» при перетаскивании точки.

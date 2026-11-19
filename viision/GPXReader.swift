@@ -46,7 +46,8 @@ nonisolated enum GPXReader {
         }
 
         // Komoot кладёт выдуманное время и в маршруты, поэтому проверяем «по поведению».
-        if looksLikePlannedRoute(points) { throw GPXError.plannedRoute }
+        // Наши записи (Recorder.swift) — всегда записи: их не проверяем.
+        if handler.creator != RecordingFile.creator && looksLikePlannedRoute(points) { throw GPXError.plannedRoute }
 
         let name = handler.trackName
             ?? handler.metadataName
@@ -85,6 +86,7 @@ nonisolated final class GPXHandler: NSObject, XMLParserDelegate {
     private(set) var trackName: String?
     private(set) var metadataName: String?
     private(set) var activityType: String?
+    private(set) var creator: String?        // <gpx creator="…">: кто сделал файл
 
     private var path: [String] = []      // где мы сейчас, например gpx → trk → trkseg → trkpt
     private var text = ""                 // текст внутри текущего тега
@@ -97,7 +99,9 @@ nonisolated final class GPXHandler: NSObject, XMLParserDelegate {
     func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
                 qualifiedName qName: String?, attributes attributeDict: [String: String] = [:]) {
         path.append(elementName)
-        if elementName == "trkpt" {
+        if elementName == "gpx" {
+            creator = attributeDict["creator"]
+        } else if elementName == "trkpt" {
             if let lat = attributeDict["lat"].flatMap(Double.init),
                let lon = attributeDict["lon"].flatMap(Double.init) {
                 current = RawPoint(latitude: lat, longitude: lon)

@@ -30,7 +30,8 @@
 
 ```
 Komoot ──api.komoot.de──▶ GPX ┐
-GPX из «Файлов» ───────────────┴▶ iPhone: Documents/Tracks ──▶ анализ (TrackAnalyzer) ──▶ карта и список
+GPX из «Файлов» ───────────────┤
+Запись (Record) ─▶ GPX ────────┴▶ iPhone: Documents/Tracks ──▶ анализ (TrackAnalyzer) ──▶ карта и список
 
 OpenStreetMap ─▶ Geofabrik ─▶ GitHub Actions: osmium tags-filter + build_country.py (каждая страна)
                                    │             + build_catalog.py (список стран)
@@ -48,6 +49,8 @@ OpenStreetMap ─▶ Geofabrik ─▶ GitHub Actions: osmium tags-filter + build
 | Путь | Что | Откуда |
 |---|---|---|
 | `Tracks/*.gpx` | копии импортированных поездок — первоисточник | импорт |
+| `Tracks/Contado <дата>.gpx` | свои записи (`creator="Contado"`: чтение не принимает их за маршрут) | запись |
+| `Library/Application Support/recording.csv` | идущая запись, по строке на точку; есть файл — при запуске запись продолжается | запись |
 | `Library/Caches/Tracks/*.vtrk` | быстрые двоичные копии поездок (точки, название, вид спорта); устаревают, если GPX поменялся; iOS может их стереть — тогда создадутся заново | приложение |
 | `names.json` | названия поездок (авто и свои; `version` 2 — авто по своим границам, прежние от Apple стёрты) | приложение |
 | `komoot.json` | какие поездки Komoot уже забраны и когда была синхронизация | приложение |
@@ -106,6 +109,8 @@ OpenStreetMap ─▶ Geofabrik ─▶ GitHub Actions: osmium tags-filter + build
 | `GapRestore.swift` | восстановленные пропуски (`RestoredGap`, файл `restored.json`), запрос пути у OSRM (`GapRouter`) |
 | `GapEditCard.swift` | правка пропуска на экране: что правится (`GapEdit`) и карточка Save / Cancel / Undo |
 | `RideEdits.swift` | правки поездки (`RideEdits`, файл `edits.json`): какие точки остаются и что передать анализу |
+| `Recorder.swift` | запись поездки (`RideRecorder`): места от iOS только между Record и Stop, в фоне — через `CLBackgroundActivitySession`; точки сразу в `recording.csv`; в конце — GPX |
+| `RecordingCard.swift` | карточка в панели, пока идёт запись: время, скорость, расстояние, Stop (сохранить или выбросить) |
 | `RideEditCard.swift` | правка части поездки на экране: выбранная часть (`PartEdit`) и карточка Type / Redraw route / Trim |
 | `CalendarPanel.swift` | календарь в панели Activities: сетка месяца, столбики года, итоги (км по видам, время, набор высоты, коммуны и новые коммуны), поездки |
 | `Overview.swift` | обзор сверху в панели Activities: этот месяц и сравнение с прошлым, месяцы за год, последняя поездка, коммуны |
