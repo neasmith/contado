@@ -75,7 +75,7 @@ SwiftUI and MapLibre Native. No paid services and no API keys.
 
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — how the app is built, file formats, what lives where (in Russian)
 - [`docs/DESIGN-TODO.md`](docs/DESIGN-TODO.md) — design notes (in Russian)
-- `tools/make_icon.py` — draws the placeholder icon
+- `tools/make_icon.py` — makes the light, dark and tinted app icons from `tools/icon-source.png`
 
 ## Data and software
 
