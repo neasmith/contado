@@ -2,7 +2,7 @@
 //  Settings.swift
 //  viision
 //
-//  Настройки (шестерёнка в шапке Activities; открываются на весь экран): Komoot, карта, о приложении.
+//  Настройки (шестерёнка в шапке Activities; открываются на весь экран): карта, о приложении.
 //  В «О приложении» — кто сделал, что уходит с телефона и куда, авторы данных карты и маршрутов
 //  (подпись «i» на самой карте остаётся: её требует лицензия OpenStreetMap).
 //
@@ -16,7 +16,6 @@ enum MapSettings {
 }
 
 struct SettingsSheet: View {
-    @Environment(TrackStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @AppStorage(MapSettings.ferries) private var showFerries = true
     @AppStorage(MapSettings.relief) private var showRelief = true
@@ -25,13 +24,6 @@ struct SettingsSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Rides") {
-                    NavigationLink {
-                        KomootPage()
-                    } label: {
-                        LabeledContent("Komoot", value: store.komoot?.displayName ?? "Not connected")
-                    }
-                }
                 Section("Map") {
                     Toggle("Ferry lines", isOn: $showFerries)
                     Toggle("Terrain shading", isOn: $showRelief)
@@ -89,8 +81,8 @@ struct AboutPage: View {
             Section {
                 Text("Your rides, edits and restored routes are stored only on this iPhone. No accounts, no analytics.")
                     .font(.subheadline.weight(.semibold))
-                privacyRow("Komoot",
-                           "Your email and password go to Komoot once, to get an access key. After that the access key goes to Komoot every time rides sync — when you open the app or pull the list down — and your recorded tours come back.")
+                privacyRow("Location",
+                           "Used only while you record a ride, and only to draw it. Your location never leaves this iPhone.")
                 privacyRow("Map",
                            "To draw the map, the app downloads map pieces from OpenFreeMap and elevation pieces from AWS for the area on screen. These servers can see which area you are looking at.")
                 privacyRow("Countries",
@@ -112,12 +104,6 @@ struct AboutPage: View {
                 credit("OSRM by FOSSGIS", "Bike and walking routes for gaps",
                        "https://routing.openstreetmap.de/about.html")
                 credit("Geofabrik", "OpenStreetMap extracts for the country maps", "https://download.geofabrik.de")
-            }
-
-            Section {
-                Text("Komoot is a trademark of komoot GmbH. Contado is not affiliated with or endorsed by Komoot.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
             }
         }
         .navigationTitle("About")
@@ -142,100 +128,3 @@ struct AboutPage: View {
         }
     }
 }
-
-/// Komoot в настройках: вход, а после входа — кто подключён, последняя синхронизация, «Sync now» и «Disconnect».
-struct KomootPage: View {
-    @Environment(TrackStore.self) private var store
-    @State private var email = ""
-    @State private var password = ""
-    @State private var isConnecting = false
-    @State private var message: String?
-
-    var body: some View {
-        Form {
-            if let account = store.komoot {
-                connected(account)
-            } else {
-                signIn
-            }
-        }
-        .navigationTitle("Komoot")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-
-    @ViewBuilder
-    private func connected(_ account: KomootAccount) -> some View {
-        Section {
-            LabeledContent("Connected as", value: account.displayName)
-            if let last = store.lastKomootSync {
-                LabeledContent("Last sync", value: last.formatted(date: .abbreviated, time: .shortened))
-            }
-        } footer: {
-            Text("New recorded tours come in every time you open the app, or when you pull the list down. Planned routes are skipped.")
-        }
-        Section {
-            Button {
-                Task { await store.syncKomoot(force: true) }
-            } label: {
-                HStack {
-                    Text("Sync now")
-                    Spacer()
-                    if store.isSyncing { ProgressView() }
-                }
-            }
-            .disabled(store.isSyncing)
-            Button("Disconnect", role: .destructive) {
-                store.disconnectKomoot()
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var signIn: some View {
-        Section {
-            TextField("Email", text: $email)
-                .textContentType(.username)
-                .keyboardType(.emailAddress)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            SecureField("Password", text: $password)
-                .textContentType(.password)
-        } footer: {
-            Text("Your password goes only to Komoot, once. The app keeps just the access key Komoot sends back, in the iPhone Keychain.")
-        }
-        if let message {
-            Section {
-                Text(message).foregroundStyle(.red)
-            }
-        }
-        Section {
-            Button {
-                connect()
-            } label: {
-                HStack {
-                    Text("Connect")
-                    Spacer()
-                    if isConnecting { ProgressView() }
-                }
-            }
-            .disabled(email.isEmpty || password.isEmpty || isConnecting)
-        }
-    }
-
-    private func connect() {
-        isConnecting = true
-        message = nil
-        let login = email.trimmingCharacters(in: .whitespaces)
-        let secret = password
-        Task {
-            do {
-                try await store.connectKomoot(email: login, password: secret)
-                password = ""
-            } catch {
-                message = error.localizedDescription
-            }
-            isConnecting = false
-        }
-    }
-}
-

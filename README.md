@@ -20,8 +20,8 @@ Contado is an iPhone app. Everything it knows about you stays on your phone.
 
 ## What it does
 
-- **All your rides on one map.** Rides sync from Komoot or come in as GPX files
-  (from Komoot, Strava, Garmin and others).
+- **All your rides on one map.** Record a ride in the app, add GPX files, or send a GPX file
+  to Contado from another app (Share → Contado).
 - **Understands each ride.** It tells apart cycling, walking, riding a bus or a car,
   the metro or a train, stops, and places where the GPS signal was lost.
 - **Restores GPS gaps.** A gap is filled with a route along real roads. You can drag the route,
@@ -43,7 +43,6 @@ No accounts, no analytics, no servers of our own. What leaves the phone, and why
 
 | What | Where it goes | When |
 |---|---|---|
-| Komoot access key | Komoot | When rides sync |
 | The area you are looking at | OpenFreeMap (map), AWS (elevation) | When the map draws new pieces |
 | Which country you download | GitHub | When you download a country |
 | The ends of a gap and your points | FOSSGIS route server | Only when you tap Restore |
@@ -53,8 +52,7 @@ The same list is in the app: Settings → About → What leaves your phone.
 ## Status
 
 - Works on the author's iPhone.
-- Komoot sync currently uses an unofficial method. An official connection has been requested from Komoot.
-- Before the App Store: a first-launch screen, design polish, a privacy policy page.
+- Before the App Store: texts, a privacy policy page, design polish.
 
 The plan is in [`docs/ROADMAP.md`](docs/ROADMAP.md) (in Russian).
 
@@ -85,8 +83,6 @@ SwiftUI and MapLibre Native. No paid services and no API keys.
 - Elevation: [Mapzen Terrain Tiles](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) via AWS Open Data
 - Routes for gaps: [OSRM by FOSSGIS](https://routing.openstreetmap.de/about.html)
 - OpenStreetMap extracts: [Geofabrik](https://download.geofabrik.de)
-
-Komoot is a trademark of komoot GmbH. Contado is not affiliated with or endorsed by Komoot.
 
 ## License
 

@@ -142,10 +142,10 @@ struct TrackDetails: View {
                     store.delete(track)
                 }
             } message: {
-                Text("The ride, its edits and restored gaps are removed from this iPhone. Komoot isn't touched.")
+                Text("The ride, its edits and restored gaps are removed from this iPhone.")
             }
 
-            // Отдаём оригинальный GPX: AirDrop, «Файлы», Komoot…
+            // Отдаём оригинальный GPX: AirDrop, «Файлы», другие приложения…
             ShareLink(item: track.fileURL) {
                 Image(systemName: "square.and.arrow.up")
                     .font(.title3.weight(.semibold))

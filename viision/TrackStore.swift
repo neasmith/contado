@@ -5,14 +5,13 @@
 //  Где лежат треки и как они туда попадают.
 //  TrackFiles — работа с файлами (в фоне).
 //  TrackStore — список треков, за которым следит экран.
-//  Новые поездки приходят тремя путями: при запуске (файлы с телефона), импорт GPX вручную
-//  и синхронизация с Komoot (KomootSync.swift) — при запуске, при возвращении в приложение
-//  и когда тянешь список вниз.
+//  Новые поездки приходят тремя путями: своя запись (Recorder.swift), импорт GPX кнопкой «+»
+//  и GPX, отправленный в Contado из другого приложения («Поделиться» → Contado).
 //
 
 import Foundation
 import Observation
-import UIKit
+import Security
 
 /// Работа с файлами. Всё тут медленное, поэтому вызывается в фоне.
 nonisolated enum TrackFiles {
@@ -91,6 +90,7 @@ nonisolated enum TrackFiles {
 final class TrackStore {
     private(set) var tracks: [Track] = []
     private(set) var isBusy = false
+    private(set) var isLoaded = false   // поездки с телефона уже прочитаны (после запуска)
     var problems: [String] = []   // что не получилось в последний раз
     var names = NamesFile.load()        // названия поездок (TrackNames.swift); подбирает их ContentView,
                                         // когда Places загрузил границы коммун (nameTracks)
@@ -102,24 +102,10 @@ final class TrackStore {
     /// что пора обновиться.
     private(set) var restoredVersion = 0
 
-    /// Подключённый Komoot (nil — не подключён).
-    private(set) var komoot: KomootAccount? = KomootKeychain.load()
-    private(set) var isSyncing = false
-    private(set) var lastKomootSync: Date? = KomootState.load().lastSync
-    @ObservationIgnored private var activeObserver: NSObjectProtocol?
-
-    init() {
-        // Вернулись в приложение — забираем новые поездки из Komoot.
-        activeObserver = NotificationCenter.default.addObserver(
-            forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in await self?.syncKomoot() }
-        }
-    }
-
     /// При запуске: читаем все поездки параллельно — из быстрых копий (TrackCache), а если копии
     /// нет или GPX поменялся — из GPX. Показываем все разом, когда готовы: карта рисует их один раз.
     func load() async {
+        KomootLeftovers.remove()
         isBusy = true
         tracks = []
         problems = []
@@ -151,9 +137,9 @@ final class TrackStore {
         tracks = loaded.sorted { $0.startDate > $1.startDate }.map { $0.applying(restored.rides[$0.id] ?? []) }
         problems = failed
         isBusy = false
+        isLoaded = true
         // Видно в консоли Xcode, когда приложение запущено из Xcode.
         print("Loaded \(tracks.count) tracks in \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
-        await syncKomoot(force: true)
     }
 
     func importFiles(_ urls: [URL]) async {
@@ -220,45 +206,15 @@ final class TrackStore {
         }
         restoredVersion += 1
     }
+}
 
-    // MARK: - Komoot
-
-    /// Вход в Komoot. Пароль уходит только в Komoot, обратно приходит ключ — его и храним.
-    func connectKomoot(email: String, password: String) async throws {
-        let account = try await KomootClient.login(email: email, password: password)
-        KomootKeychain.save(account)
-        komoot = account
-        Task { await syncKomoot(force: true) }
-    }
-
-    /// Отключить Komoot. Список уже забранных поездок остаётся: при новом входе они не скачаются заново.
-    func disconnectKomoot() {
-        KomootKeychain.delete()
-        komoot = nil
-    }
-
-    /// Забрать новые записанные поездки. Без force — не чаще раза в 2 минуты
-    /// (iOS сообщает о возвращении в приложение и после мелочей вроде пункта управления).
-    func syncKomoot(force: Bool = false) async {
-        guard let account = komoot, !isSyncing, !isBusy else { return }
-        if !force, let last = lastKomootSync, Date().timeIntervalSince(last) < 120 { return }
-        isSyncing = true
-        defer { isSyncing = false }
-
-        let existing = tracks.map { (file: $0.id, start: $0.startDate) }
-        // Сеть и сборка файлов — в фоне, чтобы не дёргать экран.
-        let result = await Task.detached { await KomootSync.download(account: account, existing: existing) }.value
-        if !result.files.isEmpty {
-            await importFiles(result.files)
-            for file in result.files { try? FileManager.default.removeItem(at: file) }
-        }
-        lastKomootSync = KomootState.load().lastSync
-        if result.needsLogin {
-            disconnectKomoot()
-            problems.append("Komoot: sign in again — tap the Komoot button.")
-        } else if let error = result.error {
-            problems.append("Komoot: \(error)")
-        }
-        print("Komoot: \(result.files.count) new tours")
+/// Синхронизации с Komoot больше нет (их API закрыт для сторонних приложений). Убираем то, что от неё
+/// осталось на телефоне: ключ доступа в Keychain и Documents/komoot.json. Уже забранные поездки остаются.
+nonisolated enum KomootLeftovers {
+    static func remove() {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrService as String: "viision.komoot"]
+        SecItemDelete(query as CFDictionary)
+        try? FileManager.default.removeItem(at: URL.documentsDirectory.appending(path: "komoot.json"))
     }
 }

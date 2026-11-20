@@ -44,6 +44,8 @@ struct ContentView: View {
     // Экран собран из двух частей: одна длинная цепочка модификаторов слишком тяжела для компилятора.
     var body: some View {
         screen
+            // Из другого приложения прислали GPX («Поделиться» → Contado) — добавляем и открываем.
+            .onOpenURL { url in openSharedFile(url) }
             // Выбрали другую область — камера летит туда.
             .onChange(of: areas.placeFocusID) {
                 if mode == .places { resetCamera() }
@@ -588,6 +590,29 @@ struct ContentView: View {
             }
             recorder.clear()
             panelHeight = panelSmall
+            select(track)
+        }
+    }
+
+    // MARK: - GPX из другого приложения
+
+    /// iOS кладёт копию файла во «входящие» (Documents/Inbox) и открывает Contado. Добавляем её как обычный
+    /// импорт, копию из «входящих» стираем; пришла одна новая поездка — сразу её открываем.
+    private func openSharedFile(_ url: URL) {
+        Task {
+            // Приложение только запускается — сначала дочитываем поездки с телефона, иначе новая потеряется.
+            while !store.isLoaded || store.isBusy {
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+            let before = Set(store.tracks.map(\.id))
+            await store.importFiles([url])
+            if url.path(percentEncoded: false).contains("/Documents/Inbox/") {
+                try? FileManager.default.removeItem(at: url)
+            }
+            let added = store.tracks.filter { !before.contains($0.id) }
+            guard added.count == 1, let track = added.first, !recorder.isRecording, !isEditingOnMap else { return }
+            ridesHere = nil
+            mode = .activities
             select(track)
         }
     }

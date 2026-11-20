@@ -107,7 +107,8 @@ struct ActivitiesPanel: View {
             // Справа, отдельно, — шестерёнка настроек.
             HStack(spacing: 10) {
                 // Название экрана — во вкладках над панелью; здесь — сколько всего.
-                Text(store.tracks.isEmpty ? "No activities yet" : totals)
+                // Поездок ещё нет (первый запуск) — вместо итогов подсказка: что нажать.
+                Text(store.tracks.isEmpty ? "Record a ride or add GPX" : totals)
                     .font(.headline)
                 Button {
                     showImporter = true
@@ -120,7 +121,7 @@ struct ActivitiesPanel: View {
                 .buttonBorderShape(.circle)
                 .accessibilityLabel("Add GPX files")
                 Spacer()
-                if store.isBusy || store.isSyncing { ProgressView() }
+                if store.isBusy { ProgressView() }
                 Button(action: onOpenSettings) {
                     Image(systemName: "gearshape")
                         .font(.title3.weight(.semibold))
@@ -174,14 +175,12 @@ struct ActivitiesPanel: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            // Потянуть список вниз — забрать новые поездки из Komoot.
-            .refreshable { await store.syncKomoot(force: true) }
             .overlay {
                 if store.tracks.isEmpty && !store.isBusy {
                     ContentUnavailableView(
                         "No activities yet",
                         systemImage: "map",
-                        description: Text("Connect Komoot in Settings (the gear at the top), or tap + and pick GPX files from Komoot or Strava.")
+                        description: Text("Tap Record to record a ride, or tap + to add GPX files. You can also send a GPX file to Contado from another app: Share → Contado. To see the places you've been to, download your countries in Places.")
                     )
                 }
             }
