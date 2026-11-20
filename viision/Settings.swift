@@ -67,13 +67,15 @@ struct AboutPage: View {
             Section {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Contado").font(.title2.bold())
-                    Text("A personal atlas of your rides: every ride on one map, the gaps filled in, and the places you have been.")
+                    Text("All your rides on one map, and the places you have been to.")
                         .foregroundStyle(.secondary)
                 }
                 .padding(.vertical, 4)
                 LabeledContent("Version", value: version)
-                Text("Made by neasmith. Code written together with Claude, an AI assistant by Anthropic.")
+                Text("Made by neasmith. Code written with Claude (Anthropic).")
                     .font(.subheadline)
+                Link("Privacy policy", destination: AppLinks.privacy)
+                Link("Source code", destination: AppLinks.source)
             }
 
             // Честно и точно: что и куда уходит с телефона. Всё остальное остаётся на нём.
@@ -104,6 +106,7 @@ struct AboutPage: View {
                 credit("OSRM by FOSSGIS", "Bike and walking routes for gaps",
                        "https://routing.openstreetmap.de/about.html")
                 credit("Geofabrik", "OpenStreetMap extracts for the country maps", "https://download.geofabrik.de")
+                NavigationLink("Licenses") { LicensesPage() }
             }
         }
         .navigationTitle("About")
@@ -127,4 +130,61 @@ struct AboutPage: View {
             .padding(.vertical, 2)
         }
     }
+}
+
+/// Ссылки «о приложении»: политика конфиденциальности (её требует Apple — и в App Store, и в самом
+/// приложении) и код. Открываются, когда репозиторий на GitHub открытый.
+enum AppLinks {
+    static let source = URL(string: "https://github.com/neasmith/contado")!
+    static let privacy = URL(string: "https://github.com/neasmith/contado/blob/main/PRIVACY.md")!
+}
+
+/// Тексты лицензий программ, которые едут внутри приложения. BSD требует показать их целиком.
+struct LicensesPage: View {
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("MapLibre Native").font(.headline)
+                Text(Self.mapLibre)
+                    .font(.footnote.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+            .padding()
+        }
+        .navigationTitle("Licenses")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private static let mapLibre = """
+        BSD 2-Clause License
+
+        Copyright (c) 2021 MapLibre contributors
+
+        Copyright (c) 2018-2021 MapTiler.com
+
+        Copyright (c) 2014-2020 Mapbox
+
+        Redistribution and use in source and binary forms, with or without
+        modification, are permitted provided that the following conditions are
+        met:
+
+        * Redistributions of source code must retain the above copyright
+          notice, this list of conditions and the following disclaimer.
+        * Redistributions in binary form must reproduce the above copyright
+          notice, this list of conditions and the following disclaimer in
+          the documentation and/or other materials provided with the
+          distribution.
+
+        THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS
+        IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
+        THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+        PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR
+        CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+        EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+        PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+        PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+        LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+        NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+        SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+        """
 }

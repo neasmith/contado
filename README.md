@@ -1,11 +1,9 @@
 # Contado
 
-**A personal atlas of your rides.** All your rides on one map, the GPS gaps filled in,
-and the places you have been — municipalities, provinces, regions and countries.
+An iPhone app that shows all your rides on one map and the places you have been to:
+municipalities, provinces, regions and countries.
 
-Contado is an iPhone app. Everything it knows about you stays on your phone.
-
-> The app is in development and not on the App Store yet.
+Not on the App Store yet.
 
 <p>
   <img src="docs/screenshots/map.jpg" width="200" alt="All rides on one map">
@@ -20,60 +18,44 @@ Contado is an iPhone app. Everything it knows about you stays on your phone.
 
 ## What it does
 
-- **All your rides on one map.** Record a ride in the app, add GPX files, or send a GPX file
-  to Contado from another app (Share → Contado).
-- **Understands each ride.** It tells apart cycling, walking, riding a bus or a car,
-  the metro or a train, stops, and places where the GPS signal was lost.
-- **Restores GPS gaps.** A gap is filled with a route along real roads. You can drag the route,
-  add points and move the ends of the gap with your finger.
-- **Edits a ride without touching the original.** Change the type of a part, redraw a part with bad
-  GPS, trim the start or the end. The GPX file itself never changes, and every edit can be undone.
-- **Calendar and stats.** Any month or year: distance by bike and on foot, moving time,
-  elevation gain, the longest ride, and how many new municipalities you visited.
-- **Places.** Download the countries you ride in and see which municipalities, provinces and regions
-  you have visited. Every country is available; borders come from OpenStreetMap and are rebuilt
-  twice a year.
-- **Ride names that work offline.** "Bologna → Imola", made from your downloaded municipality borders.
-- **Two map styles.** Standard and Relief, a darker map with terrain shading and labelled peaks.
+- Records rides. Also imports GPX files: with the + button, or with Share → Contado from another app.
+- Splits each ride into cycling, walking, bus or car, metro or train, stops and GPS gaps.
+- Fills GPS gaps with a route along roads. The route can be changed on the map.
+- Edits a ride: the type of a part, a part with bad GPS, the start or the end.
+  The GPX file is not changed, and edits can be undone.
+- Calendar for any month or year: distance by bike and on foot, moving time, elevation gain,
+  the longest ride, new municipalities.
+- Places: visited municipalities, provinces, regions and countries. Countries are downloaded in the app;
+  the borders come from OpenStreetMap and are rebuilt every six months.
+- Names rides by municipalities ("Bologna → Imola"), offline.
+- Two map styles: Standard and Relief.
 
 ## Privacy
 
-Your rides, edits and restored routes are stored only on your iPhone.
-No accounts, no analytics, no servers of our own. What leaves the phone, and why:
+Rides, edits and recordings are stored only on the iPhone. No account, no analytics.
+Location is used only while a ride is being recorded. What leaves the phone:
 
 | What | Where it goes | When |
 |---|---|---|
-| The area you are looking at | OpenFreeMap (map), AWS (elevation) | When the map draws new pieces |
-| Which country you download | GitHub | When you download a country |
-| The ends of a gap and your points | FOSSGIS route server | Only when you tap Restore |
+| The map area on screen | OpenFreeMap (map), AWS (elevation) | When the map loads new pieces |
+| Which countries you download | GitHub | When you open the list of countries or download one |
+| The ends of a GPS gap and your points | FOSSGIS route server | Only when you tap Restore |
 
-The same list is in the app: Settings → About → What leaves your phone.
-
-## Status
-
-- Works on the author's iPhone.
-- Before the App Store: texts, a privacy policy page, design polish.
-
-The plan is in [`docs/ROADMAP.md`](docs/ROADMAP.md) (in Russian).
+Full text: [PRIVACY.md](PRIVACY.md). The same list is in the app: Settings → About.
 
 ## Building
 
-Requirements: Xcode 26, an iPhone with iOS 26.2 or later.
+Requirements: Xcode 26 and an iPhone with iOS 26.2 or later.
 
 1. Open `viision.xcodeproj` (the project keeps its old working name).
 2. In Signing & Capabilities, choose your team.
-3. Run on your iPhone. Xcode downloads the one dependency, MapLibre Native, by itself.
+3. Run on the iPhone. Xcode downloads the only dependency, MapLibre Native.
 
-Country borders come from the public repository
-[neasmith/contado-data](https://github.com/neasmith/contado-data), which builds them from OpenStreetMap.
+Country borders come from [neasmith/contado-data](https://github.com/neasmith/contado-data),
+which builds them from OpenStreetMap.
 
-## How it is made
-
-SwiftUI and MapLibre Native. No paid services and no API keys.
-
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — how the app is built, file formats, what lives where (in Russian)
-- [`docs/DESIGN-TODO.md`](docs/DESIGN-TODO.md) — design notes (in Russian)
-- `tools/make_icon.py` — makes the light, dark and tinted app icons from `tools/icon-source.png`
+Notes on how the app works are in `docs/` (in Russian). `tools/make_icon.py` makes the light,
+dark and tinted app icons from `tools/icon-source.png`.
 
 ## Data and software
 
@@ -86,7 +68,7 @@ SwiftUI and MapLibre Native. No paid services and no API keys.
 
 ## License
 
-All rights reserved for now. The code is planned to be published under a source-available,
-non-commercial license: free to read and use, but not to sell without permission.
+[PolyForm Noncommercial 1.0.0](LICENSE.md): the code can be read, used and changed for non-commercial
+purposes. Commercial use needs permission.
 
-Made by neasmith. Code written together with Claude, an AI assistant by Anthropic.
+Made by neasmith. Code written with Claude (Anthropic).
