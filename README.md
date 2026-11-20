@@ -47,7 +47,7 @@ Full text: [PRIVACY.md](PRIVACY.md). The same list is in the app: Settings → A
 
 Requirements: Xcode 26 and an iPhone with iOS 26.2 or later.
 
-1. Open `viision.xcodeproj` (the project keeps its old working name).
+1. Open `Contado.xcodeproj`.
 2. In Signing & Capabilities, choose your team.
 3. Run on the iPhone. Xcode downloads the only dependency, MapLibre Native.
 

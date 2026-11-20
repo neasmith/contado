@@ -1,6 +1,6 @@
 //
 //  ActivitiesPanel.swift
-//  viision
+//  Contado
 //
 //  Экран Activities в панели снизу (между Calendar и Places): обзор и список поездок,
 //  а если поездка выбрана — её подробности.

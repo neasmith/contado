@@ -1,6 +1,6 @@
 //
 //  MapData.swift
-//  viision
+//  Contado
 //
 //  Карты стран с GitHub (репозиторий contado-data, вкладка Releases, выпуск «maps»).
 //  Их раз в месяц сам собирает build_country.py из свежих выгрузок OpenStreetMap.

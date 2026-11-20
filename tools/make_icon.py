@@ -8,7 +8,7 @@ import numpy as np
 from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(HERE, "..", "viision", "Assets.xcassets", "AppIcon.appiconset")
+OUT = os.path.join(HERE, "..", "Contado", "Assets.xcassets", "AppIcon.appiconset")
 
 source = Image.open(os.path.join(HERE, "icon-source.png")).convert("RGB").resize((1024, 1024), Image.LANCZOS)
 pixels = np.asarray(source).astype(float) / 255

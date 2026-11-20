@@ -1,6 +1,6 @@
 //
 //  GPXReader.swift
-//  viision
+//  Contado
 //
 //  Читает GPX-файл и превращает его в Track.
 //

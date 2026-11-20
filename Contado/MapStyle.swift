@@ -1,6 +1,6 @@
 //
 //  MapStyle.swift
-//  viision
+//  Contado
 //
 //  Вид карты (настройки → Map style):
 //  • Standard — Liberty от OpenFreeMap, как есть;

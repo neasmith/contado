@@ -16,9 +16,9 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "A895B0C730953CD4008B6273"
-               BuildableName = "viision.app"
-               BlueprintName = "viision"
-               ReferencedContainer = "container:viision.xcodeproj">
+               BuildableName = "Contado.app"
+               BlueprintName = "Contado"
+               ReferencedContainer = "container:Contado.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -45,9 +45,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "A895B0C730953CD4008B6273"
-            BuildableName = "viision.app"
-            BlueprintName = "viision"
-            ReferencedContainer = "container:viision.xcodeproj">
+            BuildableName = "Contado.app"
+            BlueprintName = "Contado"
+            ReferencedContainer = "container:Contado.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </LaunchAction>
@@ -62,9 +62,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "A895B0C730953CD4008B6273"
-            BuildableName = "viision.app"
-            BlueprintName = "viision"
-            ReferencedContainer = "container:viision.xcodeproj">
+            BuildableName = "Contado.app"
+            BlueprintName = "Contado"
+            ReferencedContainer = "container:Contado.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </ProfileAction>

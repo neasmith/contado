@@ -1,10 +1,9 @@
 # Contado — устройство
 
-Приложение называется Contado (16.11, раньше — рабочее «viision»). Внутри имя «viision» осталось там,
-где его менять нельзя или незачем: идентификатор приложения `neasmith.viision` (иначе iPhone сочтёт его
-другим приложением и данные останутся в старом), проект Xcode,
-репозиторий `viision`. Репозиторий с картами переименован в `contado-data` (17.11); приложение качает
-страны по новому адресу, старый GitHub пока перенаправляет.
+Приложение называется Contado (16.11, раньше — рабочее название). 20.11 переименовано всё: проект Xcode
+`Contado.xcodeproj`, папка с кодом `Contado/`, идентификатор приложения `neasmith.contado` (для iPhone это
+новое приложение: данные из старого переносили через Xcode, Devices → Download / Replace Container).
+Репозитории — `neasmith/contado` и `neasmith/contado-data`.
 
 Что из чего состоит, где лежит и как связано. Обновляется вместе с кодом.
 
@@ -12,12 +11,12 @@
 
 | Часть | Где | Что делает |
 |---|---|---|
-| Приложение | репозиторий `neasmith/viision` (закрытый), проект Xcode `~/viision` | всё, что на iPhone |
+| Приложение | репозиторий `neasmith/contado`, проект Xcode `Contado.xcodeproj` | всё, что на iPhone |
 | Данные карты | репозиторий `neasmith/contado-data` (открытый) | `countries.json` (исключения: как делятся страны, где уровни не угадываются сами, и названия уровней), `plan.py` (какие страны собирать), `build_country.py`, `build_catalog.py`, расписание `.github/workflows/build.yml` |
 | Сборка данных | GitHub Actions в `contado-data` | раз в месяц (и по кнопке Run workflow) собирает новые страны и шестую часть остальных: одна задача на выгрузку Geofabrik, в конце — список стран. Geofabrik не пустил — зеркало OpenStreetMap France |
 | Готовые файлы карты | `contado-data` → Releases → выпуск `maps` (198 стран) | `catalog.json` (список стран), `<код>-index.json`, `<код>-comuni.vpkg` у каждой страны. Старый выпуск `italy` больше не обновляется |
 | Источник карты | OpenStreetMap через Geofabrik (`<страна>-latest.osm.pbf`) | только административные границы |
-| Источник поездок | своя запись (Record), файлы GPX: кнопка «+» и «Поделиться → Contado» из других приложений | Синхронизация с Komoot убрана 20.11: официального доступа Komoot не дал. Остатки (ключ в Keychain `viision.komoot`, `komoot.json`) приложение стирает само при запуске (`KomootLeftovers`) |
+| Источник поездок | своя запись (Record), файлы GPX: кнопка «+» и «Поделиться → Contado» из других приложений | Синхронизация с Komoot убрана 20.11: официального доступа Komoot не дал. Остаток (`komoot.json`) приложение стирает само при запуске (`KomootLeftovers`) |
 | Карта на экране | MapLibre Native (пакет `maplibre-gl-native-distribution` 6.31) | подложка — стиль Liberty от OpenFreeMap: бесплатно, без ключа. Поверх — две поправки (`BaseMapFixes`): дома под дорогами, паромы с приближения региона |
 | Названия поездок | свои границы коммун из скачанных стран (`PlaceFinder`) | без интернета и без Apple; поездка в нескачанной стране — «Ride on 12 May», пока страну не скачают |
 | Маршруты для пропусков | сервер FOSSGIS `routing.openstreetmap.de` (OSRM, данные OpenStreetMap) | бесплатно, без ключа; правило — не чаще запроса в секунду, подпись «© OpenStreetMap» и ссылка «Fix the map». На сервер уходят только концы пропуска и поставленные точки, только по нажатию «Restore» |
@@ -41,7 +40,7 @@ OpenStreetMap ─▶ Geofabrik ─▶ GitHub Actions: osmium tags-filter + build
                                    ▼
                      iPhone: Documents/Maps ─▶ Places: поездки по областям (RegionVisits)
 
-Код: Xcode ─commit/push─▶ GitHub viision ─▶ Claude читает и присылает файлы целиком
+Код: Claude ─commit/push─▶ GitHub contado ─pull (GitHub Desktop)─▶ Xcode ─▶ iPhone
 ```
 
 ## Что лежит на телефоне (Documents)
@@ -94,7 +93,7 @@ OpenStreetMap ─▶ Geofabrik ─▶ GitHub Actions: osmium tags-filter + build
 
 | Файл | Что внутри |
 |---|---|
-| `viisionApp.swift`, `ContentView.swift` | запуск; карта, переключатель режимов (Activities / Places), панель снизу |
+| `ContadoApp.swift`, `ContentView.swift` | запуск; карта, переключатель режимов (Activities / Places), панель снизу |
 | `Track.swift`, `GPXReader.swift` | точка, поездка, чтение GPX |
 | `TrackAnalyzer.swift` | велосипед / пешком / транспорт / метро / остановки / без GPS |
 | `LineSimplifier.swift` | упрощение линий (Дуглас — Пекер) |
@@ -137,7 +136,7 @@ MapLibre — только в `MapLibreView`. Слои создаются оди�
 ## Как работаем
 
 1. План шага → согласие → Claude присылает файлы целиком.
-2. Файлы — в `~/viision/viision`, сборка на iPhone, проверка.
+2. Забрать изменения в GitHub Desktop, сборка на iPhone, проверка.
 3. Коммит в GitHub Desktop (`feat: …`, `fix: …`, по-английски) и **Push origin**.
 4. Данные карты обновляются сами раз в месяц. Вручную: contado-data → Actions → Build map data → Run workflow.
 

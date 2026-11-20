@@ -1,6 +1,6 @@
 //
 //  TrackStore.swift
-//  viision
+//  Contado
 //
 //  Где лежат треки и как они туда попадают.
 //  TrackFiles — работа с файлами (в фоне).
@@ -11,7 +11,6 @@
 
 import Foundation
 import Observation
-import Security
 
 /// Работа с файлами. Всё тут медленное, поэтому вызывается в фоне.
 nonisolated enum TrackFiles {
@@ -209,12 +208,9 @@ final class TrackStore {
 }
 
 /// Синхронизации с Komoot больше нет (их API закрыт для сторонних приложений). Убираем то, что от неё
-/// осталось на телефоне: ключ доступа в Keychain и Documents/komoot.json. Уже забранные поездки остаются.
+/// осталось в перенесённых данных: Documents/komoot.json. Уже забранные поездки остаются.
 nonisolated enum KomootLeftovers {
     static func remove() {
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                    kSecAttrService as String: "viision.komoot"]
-        SecItemDelete(query as CFDictionary)
         try? FileManager.default.removeItem(at: URL.documentsDirectory.appending(path: "komoot.json"))
     }
 }

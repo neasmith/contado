@@ -1,6 +1,6 @@
 //
 //  MapLibreView.swift
-//  viision
+//  Contado
 //
 //  Карта MapLibre внутри SwiftUI. Подложка — стиль Liberty от OpenFreeMap
 //  (бесплатно, без ключа), поверх неё — тени рельефа из открытых данных высот

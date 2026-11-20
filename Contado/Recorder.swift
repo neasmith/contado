@@ -1,6 +1,6 @@
 //
 //  Recorder.swift
-//  viision
+//  Contado
 //
 //  Запись поездки прямо в приложении: Record — Stop.
 //  Пока идёт запись, iOS отдаёт места и с выключенным экраном (в углу экрана — синяя метка).
@@ -19,7 +19,7 @@ import UIKit
 @MainActor
 @Observable
 final class RideRecorder {
-    /// Одна запись на всё приложение: её подхватывают при запуске, ещё до экрана (viisionApp).
+    /// Одна запись на всё приложение: её подхватывают при запуске, ещё до экрана (ContadoApp).
     static let shared = RideRecorder()
 
     private(set) var isRecording = false
